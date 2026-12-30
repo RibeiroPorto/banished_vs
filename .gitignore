@@ -1,0 +1,84 @@
+# ==============================================================================
+# 1. Segredos, Chaves Privadas e Credenciais (NUNCA versionar!)
+# ==============================================================================
+.env
+.env.*
+*.key
+*.pem
+*.ppk
+*.p12
+*.pfx
+*.jks
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*secret*
+*token*
+*credential*
+.netrc
+_netrc
+.git-credentials
+
+# ==============================================================================
+# 2. Arquivos Originais do Jogo, Mods, Savegames e Projetos de Engenharia Reversa
+# ==============================================================================
+Banished/
+00_inbox/*
+!00_inbox/.gitkeep
+02_projects/*
+04_dumps/*
+*.pkg
+*.pkm
+*.sav
+*.bsav
+*.crs
+*.str
+*.exe
+*.dll
+*.sys
+*.pdb
+*.dmp
+
+# ==============================================================================
+# 3. Ferramentas Portateis, Ambientes Virtuais e Caches
+# ==============================================================================
+tools/*
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# ==============================================================================
+# 4. Builds C++ / CMake / MSVC / IDEs
+# ==============================================================================
+reconstructed/build/
+build/
+out/
+*.obj
+*.o
+*.lib
+*.a
+*.exp
+*.ilk
+*.manifest
+*.tlog
+*.log
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+CMakeUserPresets.json
+
+# ==============================================================================
+# 5. Arquivos permitidos explicitamente
+# ==============================================================================
+!01_triage/*.json
+!05_specs/*.md
+!03_scripts/*.py
+!docs/*.md

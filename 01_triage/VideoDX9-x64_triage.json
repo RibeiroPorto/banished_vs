@@ -1,0 +1,148 @@
+{
+  "file_name": "VideoDX9-x64.dll",
+  "size_bytes": 122368,
+  "hashes": {
+    "sha256": "d481dabf818b327d98771c8633901fd8da913e66aecd1a512e12e3745af9e36d",
+    "md5": "b716b137ddb170704794e2cb0b48e659"
+  },
+  "analyzed_at_utc": "2026-12-30T19:18:17.527047+00:00",
+  "is_pe": true,
+  "architecture": "x64 (64-bit)",
+  "subsystem": 2,
+  "compile_timestamp_utc": "2016-05-22T03:52:20+00:00",
+  "entry_point_rva": "0x4d64",
+  "sections": [
+    {
+      "name": ".text",
+      "virtual_size": 67746,
+      "raw_size": 68096,
+      "entropy": 6.3631,
+      "high_entropy_flag": false,
+      "characteristics": "0x60000020"
+    },
+    {
+      "name": ".rdata",
+      "virtual_size": 38364,
+      "raw_size": 38400,
+      "entropy": 4.4741,
+      "high_entropy_flag": false,
+      "characteristics": "0x40000040"
+    },
+    {
+      "name": ".data",
+      "virtual_size": 15000,
+      "raw_size": 6144,
+      "entropy": 2.8636,
+      "high_entropy_flag": false,
+      "characteristics": "0xc0000040"
+    },
+    {
+      "name": ".pdata",
+      "virtual_size": 3780,
+      "raw_size": 4096,
+      "entropy": 4.6757,
+      "high_entropy_flag": false,
+      "characteristics": "0x40000040"
+    },
+    {
+      "name": ".rsrc",
+      "virtual_size": 480,
+      "raw_size": 512,
+      "entropy": 4.7208,
+      "high_entropy_flag": false,
+      "characteristics": "0x40000040"
+    },
+    {
+      "name": ".reloc",
+      "virtual_size": 3734,
+      "raw_size": 4096,
+      "entropy": 3.1156,
+      "high_entropy_flag": false,
+      "characteristics": "0x42000040"
+    }
+  ],
+  "imports": [
+    {
+      "dll": "Runtime-x64.dll",
+      "count": 76,
+      "sample_functions": [
+        "?StrLength@WideString@System@@SAHPEB_W@Z",
+        "?FindOrAddMode@Adapter@Device@Video@@QEAAXAEBVDisplayMode@23@AEBVRefreshRate@23@@Z",
+        "?RegisterMessageCallback@Application@1@QEAAXIP6AHPEAUHWND__@@I_K_J@Z@Z",
+        "?UnregisterMessageCallback@Application@1@QEAAXI@Z",
+        "??0GraphicsInterface@Device@Video@@QEAA@AEBU012@@Z",
+        "??0Adapter@Device@Video@@QEAA@AEBU012@@Z",
+        "??1Adapter@Device@Video@@QEAA@XZ",
+        "??1GraphicsInterface@Device@Video@@QEAA@XZ",
+        "??0GraphicsInterface@Device@Video@@QEAA@XZ",
+        "??1DisplayMode@Device@Video@@QEAA@XZ",
+        "??0DisplayMode@Device@Video@@QEAA@HH@Z",
+        "?AsUTF8@WideString@System@@QEBA?AVString@2@XZ",
+        "??1WideString@System@@QEAA@XZ",
+        "??0WideString@System@@QEAA@PEB_W@Z",
+        "??HSystem@@YA?AVString@0@AEBV10@0@Z",
+        "??HSystem@@YA?AVString@0@AEBV10@PEBD@Z",
+        "??YString@System@@QEAA?AV01@AEBV01@@Z",
+        "??0Adapter@Device@Video@@QEAA@XZ",
+        "??0String@System@@QEAA@PEBD@Z",
+        "?RecreateDynamic@Device@Video@@QEAAXXZ",
+        "?AdjustDisplay@Device@Video@@QEAAXXZ",
+        "?ReleaseDynamic@Device@Video@@QEAAXXZ",
+        "?Display@Error@System@@SAXXZ",
+        "?SetText@Error@System@@SAXPEBD_N@Z",
+        "??1DeviceData@Video@@UEAA@XZ"
+      ]
+    },
+    {
+      "dll": "USER32.dll",
+      "count": 3,
+      "sample_functions": [
+        "ShowWindow",
+        "GetMonitorInfoW",
+        "IsWindowVisible"
+      ]
+    },
+    {
+      "dll": "d3d9.dll",
+      "count": 1,
+      "sample_functions": [
+        "Direct3DCreate9"
+      ]
+    },
+    {
+      "dll": "KERNEL32.dll",
+      "count": 66,
+      "sample_functions": [
+        "RaiseException",
+        "GetConsoleMode",
+        "GetConsoleCP",
+        "FlushFileBuffers",
+        "LCMapStringW",
+        "HeapSize",
+        "LoadLibraryW",
+        "OutputDebugStringW",
+        "GetStringTypeW",
+        "HeapReAlloc",
+        "HeapAlloc",
+        "LoadLibraryExW",
+        "GetModuleFileNameW",
+        "WriteFile",
+        "IsProcessorFeaturePresent",
+        "IsDebuggerPresent",
+        "GetCPInfo",
+        "GetOEMCP",
+        "GetACP",
+        "IsValidCodePage",
+        "LeaveCriticalSection",
+        "EnterCriticalSection",
+        "RtlUnwindEx",
+        "Sleep",
+        "GetModuleHandleW"
+      ]
+    }
+  ],
+  "exports_sample": [
+    "CreateDeviceData",
+    "GetDeviceName"
+  ]
+}

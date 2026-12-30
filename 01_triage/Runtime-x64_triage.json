@@ -1,0 +1,245 @@
+{
+  "file_name": "Runtime-x64.dll",
+  "size_bytes": 2761216,
+  "hashes": {
+    "sha256": "cb1438a96ad55e8eff3a144950bd7694c8cb19d584c627777773ce6d583f79d3",
+    "md5": "24290bf8f2b4e0df5203b45104b1b406"
+  },
+  "analyzed_at_utc": "2026-12-30T19:18:16.756832+00:00",
+  "is_pe": true,
+  "architecture": "x64 (64-bit)",
+  "subsystem": 2,
+  "compile_timestamp_utc": "2016-05-22T03:52:18+00:00",
+  "entry_point_rva": "0x803ac",
+  "sections": [
+    {
+      "name": ".text",
+      "virtual_size": 1348561,
+      "raw_size": 1348608,
+      "entropy": 6.2623,
+      "high_entropy_flag": false,
+      "characteristics": "0x60000020"
+    },
+    {
+      "name": ".rdata",
+      "virtual_size": 698352,
+      "raw_size": 698368,
+      "entropy": 5.7751,
+      "high_entropy_flag": false,
+      "characteristics": "0x40000040"
+    },
+    {
+      "name": ".data",
+      "virtual_size": 43416,
+      "raw_size": 21504,
+      "entropy": 3.6427,
+      "high_entropy_flag": false,
+      "characteristics": "0xc0000040"
+    },
+    {
+      "name": ".pdata",
+      "virtual_size": 72444,
+      "raw_size": 72704,
+      "entropy": 6.1987,
+      "high_entropy_flag": false,
+      "characteristics": "0x40000040"
+    },
+    {
+      "name": ".rsrc",
+      "virtual_size": 603032,
+      "raw_size": 603136,
+      "entropy": 6.3357,
+      "high_entropy_flag": false,
+      "characteristics": "0x40000040"
+    },
+    {
+      "name": ".reloc",
+      "virtual_size": 15400,
+      "raw_size": 15872,
+      "entropy": 3.1357,
+      "high_entropy_flag": false,
+      "characteristics": "0x42000040"
+    }
+  ],
+  "imports": [
+    {
+      "dll": "KERNEL32.dll",
+      "count": 119,
+      "sample_functions": [
+        "CreateDirectoryW",
+        "GetFileAttributesW",
+        "FindFirstFileW",
+        "FindNextFileW",
+        "FindClose",
+        "SetFilePointer",
+        "GetFileSize",
+        "MoveFileW",
+        "WriteFile",
+        "ReadFile",
+        "FreeLibrary",
+        "FileTimeToLocalFileTime",
+        "FileTimeToSystemTime",
+        "GetDateFormatW",
+        "GetTimeFormatW",
+        "GetCurrentProcessId",
+        "GetCurrentProcess",
+        "AddVectoredExceptionHandler",
+        "RemoveVectoredExceptionHandler",
+        "ExitProcess",
+        "GetModuleHandleExW",
+        "VirtualAlloc",
+        "VirtualFree",
+        "GetSystemInfo",
+        "SetThreadPriority"
+      ]
+    },
+    {
+      "dll": "USER32.dll",
+      "count": 41,
+      "sample_functions": [
+        "DefWindowProcW",
+        "UpdateWindow",
+        "SetCursor",
+        "PostQuitMessage",
+        "CreateWindowExW",
+        "RegisterClassW",
+        "DialogBoxParamW",
+        "GetDesktopWindow",
+        "MonitorFromRect",
+        "AdjustWindowRect",
+        "GetWindowPlacement",
+        "SetWindowPos",
+        "SetWindowLongW",
+        "GetMonitorInfoW",
+        "GetWindowLongW",
+        "GetSystemMetrics",
+        "GetForegroundWindow",
+        "ClipCursor",
+        "ClientToScreen",
+        "GetCursorPos",
+        "MessageBoxW",
+        "GetAsyncKeyState",
+        "EnumDisplaySettingsW",
+        "GetClientRect",
+        "EndDialog"
+      ]
+    },
+    {
+      "dll": "GDI32.dll",
+      "count": 13,
+      "sample_functions": [
+        "SelectClipRgn",
+        "CombineRgn",
+        "CreateRectRgn",
+        "CreateBrushIndirect",
+        "CreateSolidBrush",
+        "GetStockObject",
+        "DeleteDC",
+        "SelectObject",
+        "CreateCompatibleDC",
+        "DeleteObject",
+        "GetObjectW",
+        "CreateDIBSection",
+        "BitBlt"
+      ]
+    },
+    {
+      "dll": "ADVAPI32.dll",
+      "count": 8,
+      "sample_functions": [
+        "RegEnumValueW",
+        "RegDeleteKeyW",
+        "RegQueryValueExW",
+        "RegSetValueExW",
+        "RegOpenKeyExW",
+        "RegEnumKeyExW",
+        "RegCloseKey",
+        "RegCreateKeyExW"
+      ]
+    },
+    {
+      "dll": "SHELL32.dll",
+      "count": 2,
+      "sample_functions": [
+        "ShellExecuteW",
+        "SHGetFolderPathW"
+      ]
+    },
+    {
+      "dll": "ole32.dll",
+      "count": 4,
+      "sample_functions": [
+        "CoCreateInstance",
+        "CoCreateGuid",
+        "CoUninitialize",
+        "CoInitializeEx"
+      ]
+    },
+    {
+      "dll": "DINPUT8.dll",
+      "count": 1,
+      "sample_functions": [
+        "DirectInput8Create"
+      ]
+    },
+    {
+      "dll": "dbghelp.dll",
+      "count": 1,
+      "sample_functions": [
+        "MiniDumpWriteDump"
+      ]
+    }
+  ],
+  "exports_sample": [
+    "??0?$InterpolatedState@M@Graphics@@QEAA@M@Z",
+    "??0?$InterpolatedState@M@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedState@N@Graphics@@QEAA@N@Z",
+    "??0?$InterpolatedState@N@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedState@VBox@Volume@@@Graphics@@QEAA@AEBV01@@Z",
+    "??0?$InterpolatedState@VBox@Volume@@@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedState@VTransform@Math@@@Graphics@@QEAA@AEBV01@@Z",
+    "??0?$InterpolatedState@VTransform@Math@@@Graphics@@QEAA@AEBVTransform@Math@@@Z",
+    "??0?$InterpolatedState@VTransform@Math@@@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedState@VVector3@Math@@@Graphics@@QEAA@AEBV01@@Z",
+    "??0?$InterpolatedState@VVector3@Math@@@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedStateT@M@Graphics@@QEAA@AEBM@Z",
+    "??0?$InterpolatedStateT@M@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedStateT@N@Graphics@@QEAA@AEBN@Z",
+    "??0?$InterpolatedStateT@N@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedStateT@VBox@Volume@@@Graphics@@QEAA@AEBV01@@Z",
+    "??0?$InterpolatedStateT@VBox@Volume@@@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedStateT@VTransform@Math@@@Graphics@@QEAA@AEBV01@@Z",
+    "??0?$InterpolatedStateT@VTransform@Math@@@Graphics@@QEAA@AEBVTransform@Math@@@Z",
+    "??0?$InterpolatedStateT@VTransform@Math@@@Graphics@@QEAA@XZ",
+    "??0?$InterpolatedStateT@VVector3@Math@@@Graphics@@QEAA@AEBV01@@Z",
+    "??0?$InterpolatedStateT@VVector3@Math@@@Graphics@@QEAA@XZ",
+    "??0Achievement@0@QEAA@AEBV00@@Z",
+    "??0Achievement@0@QEAA@XZ",
+    "??0AchievementInstance@Achievement@@QEAA@AEBV01@@Z",
+    "??0AchievementInstance@Achievement@@QEAA@XZ",
+    "??0AchievementManager@Achievement@@QEAA@AEBV01@@Z",
+    "??0AchievementManager@Achievement@@QEAA@XZ",
+    "??0Adapter@Device@Video@@QEAA@AEBU012@@Z",
+    "??0Adapter@Device@Video@@QEAA@XZ",
+    "??0AlphaBlend@RenderState@Video@@QEAA@XZ",
+    "??0AmbientLight@Graphics@@QEAA@AEBV01@@Z",
+    "??0AmbientLight@Graphics@@QEAA@XZ",
+    "??0AnimatedImageDescription@UI@@QEAA@AEBV01@@Z",
+    "??0AnimatedImageDescription@UI@@QEAA@XZ",
+    "??0AnimatedImageElement@UI@@QEAA@AEBV01@@Z",
+    "??0AnimatedImageElement@UI@@QEAA@XZ",
+    "??0Animation@Graphics@@QEAA@AEBV01@@Z",
+    "??0Animation@Graphics@@QEAA@XZ",
+    "??0AnimationEvent@Graphics@@QEAA@AEBV01@@Z",
+    "??0AnimationEvent@Graphics@@QEAA@XZ",
+    "??0AnimationGroup@Graphics@@QEAA@AEBV01@@Z",
+    "??0AnimationGroup@Graphics@@QEAA@XZ",
+    "??0AnimationManager@Graphics@@QEAA@AEBV01@@Z",
+    "??0AnimationManager@Graphics@@QEAA@XZ",
+    "??0AnimationState@Graphics@@QEAA@AEBV01@@Z",
+    "??0AnimationState@Graphics@@QEAA@XZ",
+    "??0Application@0@QEAA@AEBV00@@Z",
+    "??0Application@0@QEAA@PEAX@Z",
+    "??0Base@Object@@QEAA@AEBV01@@Z"
+  ]
+}

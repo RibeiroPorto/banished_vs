@@ -1,0 +1,122 @@
+# Banished Reconstructed (Clean-Room C++17 / Direct3D 11 / XAudio2)
+
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://isocpp.org/)
+[![Direct3D 11](https://img.shields.io/badge/Graphics-Direct3D%2011-0078D4.svg)](https://learn.microsoft.com/windows/win32/direct3d11)
+[![Audio](https://img.shields.io/badge/Audio-XAudio2%20(xWMA)-107C10.svg)](https://learn.microsoft.com/windows/win32/xaudio2)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio, carregador de pacotes/mods/savegames e simulação jogável do jogo **Banished**, desenvolvida a partir de análise estática e engenharia reversa documentada dos formatos binários e shaders DXBC oficiais.
+
+> **Aviso Legal (Clean-Room):** Este repositório contém **apenas código-fonte C++17 reconstruído, especificações técnicas, scripts de análise e documentação**. **Nenhum arquivo proprietário do jogo original** (`.exe`, `.dll`, `.pkg`, `.pkm`, texturas, malhas, áudio ou `.sav`) é incluído ou distribuído aqui. Para executar o motor ou os testes, você precisa possuir uma cópia legal de *Banished* instalada localmente e apontar para a pasta `WinData`.
+
+---
+
+## Principais Funcionalidades Implementadas
+
+### 1. Subsistema de Arquivos, Mods e Savegames (`bani_core`)
+- **Compressão LZF & `IO::CompressedStream`**: descompressão e compressão idênticas ao formato de janelas de 32 KB do motor original + checksum `CRC32`.
+- **Pacotes `.pkg` e Mods `.pkm` (v1, v2 UTF-16LE + preview JPEG, v3 UTF-8 + sentinela `0xE1E1E1E1`)**: `VirtualFS` com camadas de prioridade e sobrescrita dinâmica de `Template\*.crs` por mods `.pkm` (validado em **12/12 mods reais**, incluindo pacotes massivos como *Colonial Charter* com 23.484 arquivos e *MegaMod* com 70.967 arquivos).
+- **Savegames Nativos `.sav` v2 (`0x80808080`)**:
+  - Leitura e escrita do contêiner v2 completo (Bloco 0 `MetaData` com nome da vila, miniatura `172×128` RGBA e `ModInfo[]`, + Bloco 1 `GameState`).
+  - **Decodificador do Bloco 1 original (`Application-x64.exe`)**: extrai tabela `ExternalFactory` (`5.586` refs), heightmap real `1025×1025` (`int16 / 512`), estação e grafo de entidades `MapComponent`, permitindo carregar vilas salvas pelo jogo original diretamente em 3D.
+- **Carregadores de Assets `.crs`**:
+  - `Graphics::GraphicsMesh`: **251/251 (100%)** das malhas 3D de `data0.pkg` decodificadas com UVs exatos (`v1.xy / 512` difuso, `v1.zw / 8192` AO), normais, `userData` de *billboards* e pesos/índices de 4 ossos para *skinning* (incluindo malhas mistas estático+skinned como `BoatMesh_resource.crs`).
+  - `Video::ImageBuffer`: `RGBA8`, `BC1/DXT1`, `BC3/DXT5`, cadeias de mipmaps e **cubemaps** (`6 × 9` mips como `Terrain\RiverReflectTexture_resource.crs`).
+  - `Graphics::AnimationGroup` (NLERP), `MaterialInstance`, `SpriteSheet` (549 sprites), `Font` (`FrancophilSans` com métricas ABC), `StringTable`, `TemplateLoader` e `SoundBuffer` (xWMA `0x0161` + streams `.str`).
+
+### 2. Renderizador Direct3D 11 & Áudio XAudio2 (`bani_runtime`)
+- **Iluminação e Materiais fiéis aos Shaders DXBC originais**:
+  - `shader_opaque_ps`: AO no canal vermelho (`.r`), iluminação direcional + wrap ambiental e neblina atmosférica linear.
+  - **Skinning GPU de 4 ossos** (`BoneCB`, 64 ossos) para cidadãos, vacas, ovelhas, galinhas e cervos.
+  - **Folhagem Billboard** (`shader_billboard_vs`) com balanço ao vento e normal esférica de copa (`OakTree`, `AppleTree`).
+  - **Neve em Telhados** (`OpaqueSnowMaterial`) modulada por `N.z` no inverno.
+- **Shadow Mapping Dinâmico PCF (`1024×1024`, `D32_FLOAT`)**: projeção solar ortográfica com amostragem PCF `3×3` aplicada em terreno e malhas (estáticas, *billboards* e *skinned*).
+- **Terreno Multi-Camada (`shader_terrain_ps`) & Água Animada**:
+  - Mapa dinâmico de *splatting* `192×192` (`R=AO`, `G=Rocha`, `B=Terra`, `A=Estrada`), projeção **tri-planar** de rochas em encostas, estradas visíveis (`RoadTileTexture`), neve `N.z^4` e absorção submersa `(0.025, 0.123, 0.190)`.
+  - Água translúcida com fluxo duplo de UVs (`RiverWaterTexture`) e reflexos (`RiverReflectTexture`).
+- **Partículas 3D Billboard**: fumaça de chaminés (`ChimneySmokeTexture`), chamas aditivas de incêndios e funil 3D de tornado.
+- **Cursores Nativos Win32**: 5 cursores convertidos diretamente de `Cursor\Arrow`, `Place`, `Move`, `Query` e `Hand_resource.crs`.
+- **Áudio XAudio2 Nativo**: reprodução simultânea de efeitos sonoros xWMA e trilha musical `.str`.
+
+### 3. Simulação Jogável & Interface (`bani_game_core` + `bani_game`)
+- **17 Tipos de Construção** com obras em 3 estágios (`Build01 → Build02 → Complete`) e variantes visuais (`WoodHouse1/2/3`, Trigo/Milho, Vacas/Ovelhas/Galinhas).
+- **15 Profissões Atribuíveis (`F2`)** com ícones originais da `SpriteSheet`, pathfinding A* com bônus em estradas e ciclos sazonais completos (12 meses/estações).
+- **Sistemas Completos**: famílias e crescimento populacional, desgaste de ferramentas e casacos (`Blacksmith`/`Tailor`), agricultura sazonal 3D (`CropField`), pecuária em pastos (`Pasture`), educação (`SchoolHouse`, +50% produtividade), saúde/doenças (`Herbalist` + `Hospital`), comércio fluvial (`TradingPost` + barco mercador 3D + janela de escambo `K`) e desastres naturais (`Fire` apagável com `Well` + `Tornado` 3D).
+- **Menu Interativo (`Esc`)**: ativação dinâmica de mods `.pkm`, navegador de saves `.sav` com miniaturas reais `172×128` e carregamento de saves originais ou reconstruídos.
+
+---
+
+## Estrutura do Repositório
+
+```text
+.
+├── README.md                  # Este arquivo
+├── LICENSE                    # Licença MIT (código-fonte clean-room)
+├── CONTRIBUTING.md            # Diretrizes de contribuição e segurança
+├── REA.md                     # Protocolo de engenharia reversa utilizado
+├── init_env.ps1               # Script de preparação do ambiente local de análise
+├── requirements.txt           # Dependências Python para scripts de análise
+├── docs/
+│   ├── ARCHITECTURE.md        # Arquitetura detalhada da engine C++17 e pipeline D3D11
+│   ├── BUILD_AND_RUN.md       # Guia completo de compilação, CLI e execução dos testes
+│   └── CONTROLS_AND_GAMEPLAY.md # Referência completa de controles, profissões e mecânicas
+├── 01_triage/                 # Relatórios JSON de triagem PE (sem binários)
+├── 03_scripts/                # Scripts Python de inspeção de formatos e disassembly DXBC
+├── 05_specs/                  # Especificações técnicas dos formatos binários e auditoria
+└── reconstructed/             # Código-fonte C++17 reconstruído
+    ├── CMakeLists.txt
+    ├── src/
+    │   ├── system/            # LZF + CRC32
+    │   ├── io/                # CompressedStream, PackageFile, VirtualFS, ModManager, BanishedSaveCodec, CRS
+    │   ├── asset/             # GraphicsMesh, ImageBuffer, AnimationGroup, SpriteSheet, Font, SoundBuffer, Templates
+    │   ├── math/              # Vec2/3/4, Mat4 (LH, ortho, quat, rigid invert, raycast)
+    │   ├── video/             # D3D11Renderer (3D, Shadow Map PCF, Terrain Splat, Water, Particles, 2D) + WinCursor
+    │   ├── audio/             # AudioEngine (XAudio2 xWMA)
+    │   ├── game/              # Terrain, Pathfinder (A*), VillageSimulation
+    │   └── app/               # banished_game.cpp (jogo jogável) e banished_preview.cpp (galeria 3D)
+    └── tests/                 # 6 suítes de testes automatizados (test_milestone1..6.cpp)
+```
+
+---
+
+## Início Rápido
+
+Consulte o guia detalhado em [docs/BUILD_AND_RUN.md](docs/BUILD_AND_RUN.md). Resumo para Windows x64 com MSVC Build Tools + CMake + Ninja:
+
+```powershell
+# 1. Configurar e compilar (a partir de um prompt Developer x64 / vcvars64)
+cmake -S reconstructed -B reconstructed/build -G Ninja
+cmake --build reconstructed/build
+
+# 2. Executar o jogo reconstruído apontando para sua instalação legal de Banished\Win64\WinData
+.\reconstructed\build\bani_game.exe "C:\Caminho\Para\Banished\Win64\WinData"
+
+# 3. (Opcional) Iniciar já com um mod .pkm ativado
+.\reconstructed\build\bani_game.exe "C:\Caminho\Para\Banished\Win64\WinData" --mod oneyearisoneyear.pkm
+
+# 4. (Opcional) Inspecionar qualquer .sav original (Bloco 0 + Bloco 1)
+.\reconstructed\build\bani_game.exe --inspect-save "$env:USERPROFILE\Documents\Banished\Save\Save0.sav"
+
+# 5. Executar o visualizador 3D de modelos isolados
+.\reconstructed\build\bani_engine.exe "C:\Caminho\Para\Banished\Win64\WinData"
+```
+
+---
+
+## Suítes de Testes Automatizados
+
+O projeto possui **6 suítes de verificação** (`bani_tests` até `bani_tests6`) mais *smoke tests* GPU *headless*:
+- **Milestone 1 (`bani_tests`)**: `.pkg`, LZF, `StringTable`, xWMA/música, `ImageBuffer`, 216 `.crs`.
+- **Milestone 2 (`bani_tests2`)**: `SpriteSheet`, `Font`, D3D11 2D + XAudio2.
+- **Milestone 3 (`bani_tests3`)**: **251/251 malhas 3D**, UV/AO, `OakTree` billboard, `RoofSnow`, Shadow Map PCF, `RiverReflectTexture` cubemap, partículas 3D.
+- **Milestone 4 (`bani_tests4`)**: terreno procedural, A*, obras, `CropField`, famílias, 5/5 cursores nativos Win32, splatting `192×192` + água animada.
+- **Milestone 5 (`bani_tests5`)**: 12/12 mods `.pkm`, override de templates, leitura/importação do Bloco 1 de `Save0.sav`, escrita/leitura `.sav` v2, `AnimationGroup`.
+- **Milestone 6 (`bani_tests6`)**: `SchoolHouse`, `Herbalist`, `Hospital`, `Pasture` (`Cow`/`Sheep`), doenças, `TradingPost` + `BoatMesh` + escambo, `Fire` + `Well`, `Tornado` 3D.
+
+---
+
+## Documentação Adicional
+- [Arquitetura do Motor e Pipeline D3D11](docs/ARCHITECTURE.md)
+- [Guia de Compilação, CLI e Testes](docs/BUILD_AND_RUN.md)
+- [Controles e Mecânicas de Jogo](docs/CONTROLS_AND_GAMEPLAY.md)
+- [Especificações dos Formatos Binários (`05_specs/`)](05_specs/00_architecture_and_formats.md)

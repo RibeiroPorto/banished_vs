@@ -1,0 +1,4 @@
+pefile
+capstone
+lief
+rich
