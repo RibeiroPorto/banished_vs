@@ -44,7 +44,7 @@ float fbm(float x, float y, uint32_t seed) {
 }
 } // namespace
 
-void Terrain::generate(int width, int height, uint32_t seed) {
+void Terrain::generate(int width, int height, uint32_t seed, TerrainStyle style) {
     width_ = width;
     height_ = height;
     seed_ = seed;
@@ -54,18 +54,20 @@ void Terrain::generate(int width, int height, uint32_t seed) {
 
     const float cx = static_cast<float>(width) * 0.5f;
     const float cy = static_cast<float>(height) * 0.5f;
+    const float hill_amp = (style == TerrainStyle::Mountains) ? 6.2f : 3.0f;
+    const float rim_amp  = (style == TerrainStyle::Mountains) ? 8.5f : 5.5f;
 
     for (int vy = 0; vy <= height; ++vy) {
         for (int vx = 0; vx <= width; ++vx) {
             const float fx = static_cast<float>(vx);
             const float fy = static_cast<float>(vy);
 
-            // Base gentle valley height
-            float h = 0.8f + (fbm(fx * 0.045f, fy * 0.045f, seed) - 0.5f) * 3.0f;
+            // Base valley or mountain terrain height
+            float h = 0.8f + (fbm(fx * 0.045f, fy * 0.045f, seed) - 0.5f) * hill_amp;
 
             // Flatten central starting meadow around (cx, cy) so village placement is natural
-            const float dx = (fx - cx) / (static_cast<float>(width) * 0.34f);
-            const float dy = (fy - cy) / (static_cast<float>(height) * 0.34f);
+            const float dx = (fx - cx) / (static_cast<float>(width) * (style == TerrainStyle::Mountains ? 0.24f : 0.34f));
+            const float dy = (fy - cy) / (static_cast<float>(height) * (style == TerrainStyle::Mountains ? 0.24f : 0.34f));
             const float dist2 = dx * dx + dy * dy;
             const float valley_flat = std::exp(-dist2 * 2.2f);
             h = h * (1.0f - valley_flat * 0.78f) + 0.65f * (valley_flat * 0.78f);
@@ -74,7 +76,7 @@ void Terrain::generate(int width, int height, uint32_t seed) {
             const float edge_dist = std::min({fx, fy, static_cast<float>(width) - fx, static_cast<float>(height) - fy});
             if (edge_dist < 14.0f) {
                 const float t = (14.0f - edge_dist) / 14.0f;
-                h += t * t * (5.5f + fbm(fx * 0.1f, fy * 0.1f, seed + 77u) * 4.5f);
+                h += t * t * (rim_amp + fbm(fx * 0.1f, fy * 0.1f, seed + 77u) * 4.5f);
             }
 
             // Winding Banished river passing south of the starting village
@@ -194,7 +196,8 @@ void Terrain::set_tile(int tx, int ty, TileState s) {
 bool Terrain::is_walkable(int tx, int ty) const {
     if (!in_bounds(tx, ty)) return false;
     const TileState s = tile(tx, ty);
-    return s == TileState::Free || s == TileState::Road;
+    return s == TileState::Free || s == TileState::Road ||
+           s == TileState::StoneRoad || s == TileState::Bridge;
 }
 
 bool Terrain::can_place_footprint(int tx, int ty, int fw, int fh) const {
@@ -311,8 +314,11 @@ void Terrain::build_splat_rgba(std::vector<uint8_t>& out_rgba, int& out_w, int& 
             }
 
             // A: Road weight (visible DirtRoad / StoneRoad paths!)
-            float road = (st == TileState::Road) ? 1.0f : 0.0f;
-            if (road > 0.0f) {
+            float road = (st == TileState::Road || st == TileState::StoneRoad) ? 1.0f : 0.0f;
+            if (st == TileState::StoneRoad) {
+                rock = std::max(rock, 0.75f);
+                road = 0.65f;
+            } else if (st == TileState::Road) {
                 dirt = std::max(dirt, 0.65f);
             }
 
@@ -321,6 +327,41 @@ void Terrain::build_splat_rgba(std::vector<uint8_t>& out_rgba, int& out_w, int& 
             out_rgba[idx + 1] = to_u8(rock);
             out_rgba[idx + 2] = to_u8(dirt);
             out_rgba[idx + 3] = to_u8(road);
+        }
+    }
+}
+
+void Terrain::build_minimap_rgba(std::vector<uint8_t>& out_rgba) const {
+    out_rgba.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_) * 4, 255);
+    for (int ty = 0; ty < height_; ++ty) {
+        // Flip Y so north (+Y) appears at top of minimap
+        const int py = (height_ - 1) - ty;
+        for (int tx = 0; tx < width_; ++tx) {
+            const TileState st = tile(tx, ty);
+            const float h = height_at_world(static_cast<float>(tx) + 0.5f, static_cast<float>(ty) + 0.5f);
+            uint8_t r = 74, g = 114, b = 58;
+            if (st == TileState::Water) {
+                r = 34; g = 88; b = 132;
+            } else if (st == TileState::Bridge) {
+                r = 168; g = 122; b = 68;
+            } else if (st == TileState::Building) {
+                r = 224; g = 178; b = 76;
+            } else if (st == TileState::Road) {
+                r = 156; g = 128; b = 88;
+            } else if (st == TileState::StoneRoad) {
+                r = 176; g = 178; b = 182;
+            } else if (st == TileState::Tree) {
+                r = 42; g = 78; b = 38;
+            } else if (st == TileState::Stone || st == TileState::Iron) {
+                r = 132; g = 130; b = 128;
+            } else if (st == TileState::Steep || h > 3.2f) {
+                r = 112; g = 104; b = 94;
+            }
+            const size_t idx = (static_cast<size_t>(py) * static_cast<size_t>(width_) + static_cast<size_t>(tx)) * 4;
+            out_rgba[idx + 0] = r;
+            out_rgba[idx + 1] = g;
+            out_rgba[idx + 2] = b;
+            out_rgba[idx + 3] = 255;
         }
     }
 }

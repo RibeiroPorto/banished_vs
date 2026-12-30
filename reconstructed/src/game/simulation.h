@@ -34,7 +34,20 @@ enum class BuildingType : uint8_t {
     Hospital = 14,
     Pasture = 15,
     TradingPost = 16,
-    Count = 17,
+    StoneHouse = 17,
+    Hostel = 18,
+    Market = 19,
+    TownHall = 20,
+    HunterLodge = 21,
+    Tavern = 22,
+    IronMine = 23,
+    Quarry = 24,
+    Cemetery = 25,
+    Orchard = 26,
+    StorageYard = 27,
+    StoneRoad = 28,
+    WoodBridge = 29,
+    Count = 30,
 };
 
 struct BuildingSpec {
@@ -58,12 +71,38 @@ struct Resources {
     int logs = 60;
     int stone = 30;
     int iron = 20;
+    int coal = 0;
     int firewood = 60;
     int food = 600;
     int tools = 25;
     int coats = 25;
     int herbs = 10;
     int wool = 10;
+    int leather = 10;
+    int ale = 0;
+};
+
+struct ResourceLimits {
+    int logs = 500;
+    int stone = 300;
+    int iron = 200;
+    int coal = 200;
+    int firewood = 400;
+    int food = 3000;
+    int tools = 100;
+    int coats = 100;
+    int herbs = 100;
+    int ale = 100;
+};
+
+struct NewGameSettings {
+    std::string town_name = "AldeiaNova";
+    uint32_t seed = 2026u;
+    int map_size = 96;
+    TerrainStyle terrain_style = TerrainStyle::Valleys;
+    int climate = 1;    // 0 = Mild, 1 = Fair, 2 = Harsh
+    int difficulty = 1; // 0 = Easy, 1 = Medium, 2 = Hard
+    bool disasters = true;
 };
 
 enum class NaturalKind : uint8_t {
@@ -95,9 +134,11 @@ struct Building {
     float build_progress = 0.0f;
     bool complete = false;
     float production_timer = 0.0f;
-    float crop_growth = 0.0f; // 0..1 seasonal crop maturity for CropField
+    float crop_growth = 0.0f; // 0..1 seasonal crop maturity for CropField / Orchard
     bool on_fire = false;
     float fire_damage = 0.0f; // 0..100; extinguished by Well/villagers
+    bool work_paused = false;
+    int graves_used = 0;      // Used by Cemetery
 };
 
 struct TraderBoatState {
@@ -143,7 +184,12 @@ enum class CitizenJob : uint8_t {
     Physician = 12,
     Herdsman = 13,
     Trader = 14,
-    Count = 15,
+    Hunter = 15,
+    Brewer = 16,
+    Miner = 17,
+    Stonecutter = 18,
+    Vendor = 19,
+    Count = 20,
 };
 
 enum class CitizenTask : uint8_t {
@@ -217,15 +263,34 @@ public:
     float citizen_aging_factor() const { return citizen_aging_factor_; }
 
     void new_world(uint32_t seed = 1337u, int map_size = 96, const std::string& town_name = "BanishedTown");
+    void new_world_ex(const NewGameSettings& settings);
     void tick(float dt_seconds);
 
     // Player actions
     bool can_afford(BuildingType type) const;
     bool can_place_building(BuildingType type, int tx, int ty, int rotation) const;
     uint32_t place_building(BuildingType type, int tx, int ty, int rotation, uint8_t variant = 0);
-    int place_road_line(int x0, int y0, int x1, int y1);
+    int place_road_line(int x0, int y0, int x1, int y1, bool stone_road = false);
+    int place_bridge_line(int x0, int y0, int x1, int y1);
+    bool demolish_building(uint32_t building_id);
+    bool toggle_building_pause(uint32_t building_id);
+    bool cycle_building_variant(uint32_t building_id);
     int mark_harvest_area(int cx, int cy, int radius);
     int mark_harvest_rect(int x0, int y0, int x1, int y1);
+
+    // TownHall Nomads, Resource Limits & Event Log
+    int pending_nomads() const { return pending_nomads_; }
+    void trigger_nomads(int count = 5);
+    int accept_nomads();
+    void deny_nomads();
+    ResourceLimits& limits() { return limits_; }
+    const ResourceLimits& limits() const { return limits_; }
+    const std::vector<std::string>& event_log() const { return event_log_; }
+    void push_event(const std::string& msg);
+
+    // Selection helpers (returns building id at (wx, wy), or 0 if none)
+    uint32_t find_building_at(float wx, float wy) const;
+    const Building* find_building_by_id(uint32_t id) const;
 
     // Professions management (mirrors Banished F2 Professions dialog)
     static const char* job_name(CitizenJob job);
@@ -240,6 +305,10 @@ public:
     int year() const { return year_; }
     int month_index() const { return month_index_; }
     bool is_winter() const { return month_index_ >= 9; }
+    bool is_autumn() const { return month_index_ >= 6 && month_index_ <= 8; }
+    bool is_raining() const { return rain_intensity_ > 0.05f && !is_winter(); }
+    float rain_intensity() const { return rain_intensity_; }
+    int climate_mode() const { return climate_mode_; }
     float temperature_c() const;
     math::Vec3 sun_direction() const;
 
@@ -304,14 +373,20 @@ private:
     std::string town_name_ = "BanishedTown";
     Terrain terrain_;
     Resources resources_;
+    ResourceLimits limits_;
     std::vector<Building> buildings_;
     std::vector<NaturalObject> naturals_;
     std::vector<Citizen> citizens_;
     std::vector<Wildlife> wildlife_;
     std::vector<Livestock> livestock_;
+    std::vector<std::string> event_log_;
     TraderBoatState trader_boat_;
     TornadoState tornado_;
     bool disasters_enabled_ = true;
+    int climate_mode_ = 1; // 0=Mild, 1=Fair, 2=Harsh
+    int pending_nomads_ = 0;
+    float rain_intensity_ = 0.0f;
+    float weather_timer_ = 0.0f;
     float trader_cooldown_ = 25.0f;
 
     uint32_t next_id_ = 1;

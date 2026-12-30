@@ -99,8 +99,13 @@ bool Pathfinder::find_path(const Terrain& terrain,
             if (closed[static_cast<size_t>(nidx)]) continue;
 
             float step_cost = cost8[dir];
-            if (terrain.tile(nx, ny) == TileState::Road) {
-                step_cost *= 0.7f; // Roads give movement speed bonus like in Banished
+            const TileState ntile = terrain.tile(nx, ny);
+            if (ntile == TileState::StoneRoad) {
+                step_cost *= 0.56f; // Stone roads are fastest in Banished
+            } else if (ntile == TileState::Road) {
+                step_cost *= 0.72f; // Dirt roads give speed bonus
+            } else if (ntile == TileState::Bridge) {
+                step_cost *= 0.80f; // Wooden bridges cross rivers smoothly
             }
 
             const float tentative_g = g_score[static_cast<size_t>(cur.idx)] + step_cost;

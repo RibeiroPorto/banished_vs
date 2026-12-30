@@ -96,12 +96,16 @@ struct CameraBookmark {
 enum class ToolbarAction : uint8_t {
     Build = 0,
     HarvestTool = 1,
-    TogglePause = 2,
-    SpeedNormal = 3,
-    SpeedFast = 4,
-    CamBookmark = 5,
-    ToggleProfessions = 6,
-    ToggleMenu = 7,
+    DemolishTool = 2,
+    OpenCategory = 3,
+    TogglePause = 4,
+    SpeedNormal = 5,
+    SpeedFast = 6,
+    CamBookmark = 7,
+    ToggleProfessions = 8,
+    ToggleMinimap = 9,
+    ToggleEventLog = 10,
+    ToggleMenu = 11,
 };
 
 struct SaveListItem {
@@ -129,6 +133,10 @@ struct GameUIState {
     const bani::asset::SoundBuffer* sfx_place = nullptr;
     const bani::asset::SoundBuffer* sfx_error = nullptr;
     const bani::asset::SoundBuffer* sfx_click = nullptr;
+    const bani::asset::SoundBuffer* sfx_fire = nullptr;
+    const bani::asset::SoundBuffer* sfx_tornado = nullptr;
+    const bani::asset::SoundBuffer* sfx_treefall = nullptr;
+    const bani::asset::SoundBuffer* sfx_rain = nullptr;
     const bani::asset::SoundBuffer* music = nullptr;
 
     bani::video::WinCursor cur_arrow;
@@ -155,9 +163,10 @@ struct GameUIState {
 
     bool build_mode = false;
     bool harvest_mode = false;
+    bool demolish_mode = false;
     bani::game::BuildingType selected_build = bani::game::BuildingType::WoodHouse;
     int build_rot = 0;
-    uint8_t build_variant = 0; // Cycles WoodHouse1/2/3 or Wheat/Corn via 'F'
+    uint8_t build_variant = 0; // Cycles WoodHouse1/2/3, StoneHouse1/2/3, Wheat/Corn, Cow/Sheep/Chicken via 'F'
 
     bool lmb_area_drag = false;
     int drag_start_mx = 0;
@@ -169,17 +178,25 @@ struct GameUIState {
     float sim_speed = 1.0f;
     bool music_on = true;
 
-    // Interactive Banished in-game dialogs (F2 Professions + K Trade + Esc Mods/Saves/Disasters Menu)
+    // Interactive Banished in-game dialogs (F2 Professions + K Trade + Esc Menu + New Game + Inspector + Minimap + Event Log)
     bool show_professions = false;
     bool show_trade = false;
     bool show_menu = false;
+    bool show_new_game = false;
+    bool show_minimap = true;
+    bool show_event_log = false;
+    uint32_t inspected_building_id = 0;
+    int open_category = -1;
+    bani::game::NewGameSettings new_game_cfg{};
     int selected_save_idx = 0;
     bool request_rescan_saves = false;
     bool request_rebuild_terrain = false;
     std::vector<SaveListItem> save_items;
 
     std::vector<ToolbarButton> toolbar;
+    std::vector<std::vector<ToolbarButton>> category_menus;
     int hovered_toolbar_idx = -1;
+    int hovered_sub_idx = -1;
 
     bani::game::RayHit hover_hit{};
     std::string status_banner = "Banished Reconstructed | [F2] Profissoes | [Esc] Mods & Saves | [MMB] Girar | [R/T] Rotacao | [F] Variante";
@@ -216,7 +233,9 @@ void recall_bookmark(GameUIState& st, int slot) {
 void select_building_tool(GameUIState& st, bani::game::BuildingType bt) {
     st.build_mode = true;
     st.harvest_mode = false;
+    st.demolish_mode = false;
     st.selected_build = bt;
+    st.open_category = -1;
     if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
     if (st.sim) {
         const auto& sp = st.sim->spec(bt);
@@ -224,10 +243,12 @@ void select_building_tool(GameUIState& st, bani::game::BuildingType bt) {
                           " (Logs:" + std::to_string(sp.cost_logs) +
                           " Stone:" + std::to_string(sp.cost_stone) +
                           " Iron:" + std::to_string(sp.cost_iron) + ")";
-        if (bt == bani::game::BuildingType::WoodHouse) {
+        if (bt == bani::game::BuildingType::WoodHouse || bt == bani::game::BuildingType::StoneHouse) {
             msg += " | [R/T] Girar  [F] Modelo " + std::to_string(static_cast<int>(st.build_variant) + 1) + "/3";
-        } else if (bt == bani::game::BuildingType::DirtRoad) {
+        } else if (bt == bani::game::BuildingType::DirtRoad || bt == bani::game::BuildingType::StoneRoad) {
             msg += " | Arraste com Botao Esquerdo para tracar estrada";
+        } else if (bt == bani::game::BuildingType::WoodBridge) {
+            msg += " | Arraste sobre o rio para construir ponte";
         } else {
             msg += " | [R/T] Girar";
         }
@@ -241,12 +262,26 @@ void trigger_toolbar_button(GameUIState& st, const ToolbarButton& btn, bool righ
         case ToolbarAction::Build:
             select_building_tool(st, static_cast<bani::game::BuildingType>(btn.param));
             break;
+        case ToolbarAction::OpenCategory:
+            st.open_category = (st.open_category == btn.param) ? -1 : btn.param;
+            break;
         case ToolbarAction::HarvestTool:
             st.build_mode = false;
+            st.demolish_mode = false;
+            st.open_category = -1;
             st.harvest_mode = !st.harvest_mode;
             set_banner(st, st.harvest_mode
                 ? "Colheita/Limpeza: Arraste com Botao Esquerdo sobre arvores/rochas para marcar."
                 : "Ferramenta de colheita cancelada.");
+            break;
+        case ToolbarAction::DemolishTool:
+            st.build_mode = false;
+            st.harvest_mode = false;
+            st.open_category = -1;
+            st.demolish_mode = !st.demolish_mode;
+            set_banner(st, st.demolish_mode
+                ? "Demolir: Clique sobre qualquer edificio para demolir (recupera 50% materiais)."
+                : "Ferramenta de demolicao cancelada.");
             break;
         case ToolbarAction::TogglePause:
             st.paused = !st.paused;
@@ -272,6 +307,12 @@ void trigger_toolbar_button(GameUIState& st, const ToolbarButton& btn, bool righ
         case ToolbarAction::ToggleProfessions:
             st.show_professions = !st.show_professions;
             break;
+        case ToolbarAction::ToggleMinimap:
+            st.show_minimap = !st.show_minimap;
+            break;
+        case ToolbarAction::ToggleEventLog:
+            st.show_event_log = !st.show_event_log;
+            break;
         case ToolbarAction::ToggleMenu:
             st.show_menu = !st.show_menu;
             if (st.show_menu) st.request_rescan_saves = true;
@@ -280,19 +321,85 @@ void trigger_toolbar_button(GameUIState& st, const ToolbarButton& btn, bool righ
 }
 
 bool handle_overlay_click(GameUIState& st, int mx, int my) {
+    // 0. New Game Setup Dialog (x=340..940, y=140..520)
+    if (st.show_new_game) {
+        if (mx < 340 || mx > 940 || my < 140 || my > 520 || (mx >= 902 && mx <= 932 && my >= 148 && my <= 176)) {
+            st.show_new_game = false;
+            return true;
+        }
+        if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+        if (my >= 200 && my <= 236 && mx >= 540 && mx <= 880) {
+            st.new_game_cfg.terrain_style = (st.new_game_cfg.terrain_style == bani::game::TerrainStyle::Valleys)
+                ? bani::game::TerrainStyle::Mountains : bani::game::TerrainStyle::Valleys;
+            return true;
+        }
+        if (my >= 246 && my <= 282 && mx >= 540 && mx <= 880) {
+            st.new_game_cfg.climate = (st.new_game_cfg.climate + 1) % 3;
+            return true;
+        }
+        if (my >= 292 && my <= 328 && mx >= 540 && mx <= 880) {
+            st.new_game_cfg.difficulty = (st.new_game_cfg.difficulty + 1) % 3;
+            return true;
+        }
+        if (my >= 338 && my <= 374 && mx >= 540 && mx <= 880) {
+            st.new_game_cfg.disasters = !st.new_game_cfg.disasters;
+            return true;
+        }
+        if (my >= 384 && my <= 420 && mx >= 540 && mx <= 880) {
+            st.new_game_cfg.seed = (st.new_game_cfg.seed * 1664525u + 1013904223u) % 9999999u + 1u;
+            return true;
+        }
+        if (my >= 452 && my <= 496 && mx >= 500 && mx <= 780 && st.sim) {
+            st.sim->new_world_ex(st.new_game_cfg);
+            st.cam_x = static_cast<float>(st.sim->terrain().width()) * 0.5f;
+            st.cam_y = static_cast<float>(st.sim->terrain().height()) * 0.5f;
+            st.inspected_building_id = 0;
+            st.request_rebuild_terrain = true;
+            st.show_new_game = false;
+            st.show_menu = false;
+            set_banner(st, "Nova vila criada! Seed=" + std::to_string(st.new_game_cfg.seed));
+            return true;
+        }
+        return true;
+    }
+
+    // 0b. Clickable Top-Right Minimap (x=1122..1266, y=82..226)
+    if (st.show_minimap && !st.show_menu && st.sim && mx >= 1122 && mx <= 1266 && my >= 82 && my <= 226) {
+        const float u = static_cast<float>(mx - 1122) / 144.0f;
+        const float v = 1.0f - static_cast<float>(my - 82) / 144.0f;
+        st.cam_x = std::clamp(u * static_cast<float>(st.sim->terrain().width()), 6.0f, static_cast<float>(st.sim->terrain().width() - 6));
+        st.cam_y = std::clamp(v * static_cast<float>(st.sim->terrain().height()), 6.0f, static_cast<float>(st.sim->terrain().height() - 6));
+        return true;
+    }
+
+    // 0c. Submenu popup above bottom toolbar
+    if (st.open_category >= 0 && static_cast<size_t>(st.open_category) < st.category_menus.size()) {
+        for (const auto& sb : st.category_menus[static_cast<size_t>(st.open_category)]) {
+            if (mx >= sb.x && mx <= sb.x + sb.w && my >= sb.y && my <= sb.y + sb.h) {
+                trigger_toolbar_button(st, sb, false);
+                return true;
+            }
+        }
+    }
+
     // 1. Pause / Mods & Savegames Menu (x=130..1150, y=88..616)
     if (st.show_menu) {
         if (mx < 130 || mx > 1150 || my < 88 || my > 616) {
             st.show_menu = false;
             return true;
         }
-        // Close [X] button (top right of dialog)
         if (mx >= 1112 && mx <= 1142 && my >= 96 && my <= 126) {
             st.show_menu = false;
             if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
             return true;
         }
-        // Left Panel: Mods list (x=152..620, rows starting y=160, rowH=30)
+        // [Novo Jogo] button in header bar (x=940..1098, y=96..124)
+        if (mx >= 940 && mx <= 1098 && my >= 96 && my <= 124) {
+            st.show_menu = false;
+            st.show_new_game = true;
+            if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+            return true;
+        }
         if (st.mod_mgr && mx >= 152 && mx <= 620 && my >= 160 && my <= 520) {
             const int row = (my - 160) / 30;
             if (row >= 0 && static_cast<size_t>(row) < st.mod_mgr->mods().size()) {
@@ -302,7 +409,6 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
                 return true;
             }
         }
-        // [Aplicar Mods] button (x=152..340, y=552..594)
         if (mx >= 152 && mx <= 340 && my >= 552 && my <= 594 && st.vfs && st.mod_mgr && st.sim) {
             st.vfs->mount_windata_base(st.windata_path);
             st.mod_mgr->mount_enabled(*st.vfs);
@@ -313,22 +419,23 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
                            " ativos, " + std::to_string(applied) + " templates recarregados)");
             return true;
         }
-        // Disaster Test & Toggle buttons (x=352..620, y=552..594)
         if (st.sim && mx >= 352 && mx <= 436 && my >= 552 && my <= 594) {
             st.sim->trigger_fire();
+            if (st.audio && st.sfx_fire) st.audio->play_sound(*st.sfx_fire, false, 0.7f);
             set_banner(st, "Desastre: Incendio iniciado em um edificio (Pocos apagam automaticamente)!");
             st.show_menu = false;
             return true;
         }
         if (st.sim && mx >= 444 && mx <= 532 && my >= 552 && my <= 594) {
             st.sim->trigger_tornado();
+            if (st.audio && st.sfx_tornado) st.audio->play_sound(*st.sfx_tornado, false, 0.75f);
             set_banner(st, "Desastre: Tornado 3D atravessando o vale!");
             st.show_menu = false;
             return true;
         }
         if (st.sim && mx >= 540 && mx <= 620 && my >= 552 && my <= 594) {
             st.sim->summon_trader_boat();
-            set_banner(st, "Barco Mercador navegando pelo rio! Pressione [K] para abrir Comércio.");
+            set_banner(st, "Barco Mercador navegando pelo rio! Pressione [K] para abrir Comercio.");
             st.show_menu = false;
             return true;
         }
@@ -417,34 +524,75 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
         return true;
     }
 
-    // 3. Professions Window (x=22..374, y=86..580)
-    if (st.show_professions && mx >= 22 && mx <= 374 && my >= 86 && my <= 580) {
-        // Close [X]
-        if (mx >= 338 && mx <= 366 && my >= 94 && my <= 122) {
+    // 3. Professions Window (2 columns x 10 rows = all 20 professions! x=22..646, y=86..450)
+    if (st.show_professions && mx >= 22 && mx <= 646 && my >= 86 && my <= 450) {
+        if (mx >= 610 && mx <= 638 && my >= 94 && my <= 122) {
             st.show_professions = false;
             if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
             return true;
         }
         if (st.sim && my >= 132) {
-            const int row = (my - 132) / 29;
-            if (row >= 1 && row < static_cast<int>(bani::game::CitizenJob::Count)) {
-                const auto job = static_cast<bani::game::CitizenJob>(row);
-                if (mx >= 278 && mx <= 308) {
+            const int col = (mx >= 336) ? 1 : 0;
+            const int row = (my - 132) / 31;
+            const int job_idx = col * 10 + row;
+            if (row >= 0 && row < 10 && job_idx >= 1 && job_idx < static_cast<int>(bani::game::CitizenJob::Count)) {
+                const auto job = static_cast<bani::game::CitizenJob>(job_idx);
+                const int bx_minus = col == 0 ? 250 : 562;
+                const int bx_plus  = col == 0 ? 286 : 598;
+                if (mx >= bx_minus && mx <= bx_minus + 28) {
                     if (st.sim->adjust_profession(job, -1) && st.audio && st.sfx_click) {
                         st.audio->play_sound(*st.sfx_click, false, 0.55f);
                     }
                     return true;
                 }
-                if (mx >= 324 && mx <= 354) {
+                if (mx >= bx_plus && mx <= bx_plus + 28) {
                     if (st.sim->adjust_profession(job, +1)) {
                         if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
                     } else if (st.audio && st.sfx_error) {
                         st.audio->play_sound(*st.sfx_error, false, 0.55f);
-                        set_banner(st, "Sem Laborers disponiveis para atribuir a " + std::string(bani::game::VillageSimulation::job_name(job)) + "!");
+                        set_banner(st, "Sem Laborers disponiveis para " + std::string(bani::game::VillageSimulation::job_name(job)) + "!");
                     }
                     return true;
                 }
             }
+        }
+        return true;
+    }
+
+    // 4. Floating Building Inspector Window (x=668..1084, y=86..288)
+    if (st.inspected_building_id != 0 && st.sim && mx >= 668 && mx <= 1084 && my >= 86 && my <= 288) {
+        if (mx >= 1048 && mx <= 1076 && my >= 94 && my <= 122) {
+            st.inspected_building_id = 0;
+            return true;
+        }
+        const auto* b = st.sim->find_building_by_id(st.inspected_building_id);
+        if (!b) { st.inspected_building_id = 0; return true; }
+        // [Pausar/Retomar] (x=682..804, y=236..272)
+        if (mx >= 682 && mx <= 804 && my >= 236 && my <= 272) {
+            st.sim->toggle_building_pause(st.inspected_building_id);
+            if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+            return true;
+        }
+        // [Variante / Nomades / Comercio] (x=814..944, y=236..272)
+        if (mx >= 814 && mx <= 944 && my >= 236 && my <= 272) {
+            if (b->type == bani::game::BuildingType::TownHall) {
+                if (st.sim->pending_nomads() > 0) st.sim->accept_nomads();
+                else st.sim->trigger_nomads(5);
+            } else if (b->type == bani::game::BuildingType::TradingPost) {
+                st.show_trade = true;
+            } else {
+                st.sim->cycle_building_variant(st.inspected_building_id);
+            }
+            if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+            return true;
+        }
+        // [Demolir] (x=954..1070, y=236..272)
+        if (mx >= 954 && mx <= 1070 && my >= 236 && my <= 272) {
+            if (st.sim->demolish_building(st.inspected_building_id)) {
+                if (st.audio && st.sfx_treefall) st.audio->play_sound(*st.sfx_treefall, false, 0.7f);
+                st.inspected_building_id = 0;
+            }
+            return true;
         }
         return true;
     }
@@ -465,9 +613,9 @@ void update_win_cursor(const GameUIState& st) {
     HCURSOR hc = nullptr;
     if (st.cam_orbit_drag && st.cur_move.valid()) {
         hc = st.cur_move.handle();
-    } else if (st.hovered_toolbar_idx >= 0 && st.cur_hand.valid()) {
+    } else if ((st.hovered_toolbar_idx >= 0 || st.hovered_sub_idx >= 0) && st.cur_hand.valid()) {
         hc = st.cur_hand.handle();
-    } else if ((st.build_mode || st.harvest_mode) && st.cur_place.valid()) {
+    } else if ((st.build_mode || st.harvest_mode || st.demolish_mode) && st.cur_place.valid()) {
         hc = st.cur_place.handle();
     } else if (st.cur_arrow.valid()) {
         hc = st.cur_arrow.handle();
@@ -492,6 +640,17 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 st->mouse_x = static_cast<int>(static_cast<short>(LOWORD(lp)));
                 st->mouse_y = static_cast<int>(static_cast<short>(HIWORD(lp)));
                 st->hovered_toolbar_idx = hit_test_toolbar(*st, st->mouse_x, st->mouse_y);
+                st->hovered_sub_idx = -1;
+                if (st->open_category >= 0 && static_cast<size_t>(st->open_category) < st->category_menus.size()) {
+                    const auto& subs = st->category_menus[static_cast<size_t>(st->open_category)];
+                    for (size_t i = 0; i < subs.size(); ++i) {
+                        if (st->mouse_x >= subs[i].x && st->mouse_x <= subs[i].x + subs[i].w &&
+                            st->mouse_y >= subs[i].y && st->mouse_y <= subs[i].y + subs[i].h) {
+                            st->hovered_sub_idx = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                }
 
                 if (st->rmb_pending && !st->cam_orbit_drag) {
                     const int dx = st->mouse_x - st->drag_origin_mx;
@@ -538,10 +697,12 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     trigger_toolbar_button(*st, st->toolbar[static_cast<size_t>(hit_tb)], true);
                     return 0;
                 }
-                if (st->build_mode || st->harvest_mode || st->lmb_area_drag) {
+                if (st->build_mode || st->harvest_mode || st->demolish_mode || st->lmb_area_drag || st->open_category >= 0) {
                     st->build_mode = false;
                     st->harvest_mode = false;
+                    st->demolish_mode = false;
                     st->lmb_area_drag = false;
+                    st->open_category = -1;
                     set_banner(*st, "Acao cancelada.");
                     update_win_cursor(*st);
                 } else {
@@ -575,13 +736,26 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (my < 68 || my > 642) return 0; // Click inside HUD chrome
 
                 if (st->sim && st->hover_hit.hit) {
-                    if (st->harvest_mode || (st->build_mode && st->selected_build == bani::game::BuildingType::DirtRoad)) {
+                    const bool is_line_tool = st->build_mode &&
+                        (st->selected_build == bani::game::BuildingType::DirtRoad ||
+                         st->selected_build == bani::game::BuildingType::StoneRoad ||
+                         st->selected_build == bani::game::BuildingType::WoodBridge);
+                    if (st->harvest_mode || is_line_tool) {
                         st->lmb_area_drag = true;
                         st->drag_start_mx = mx;
                         st->drag_start_my = my;
                         st->drag_start_tx = st->hover_hit.tx;
                         st->drag_start_ty = st->hover_hit.ty;
                         SetCapture(hwnd);
+                    } else if (st->demolish_mode) {
+                        const uint32_t bid = st->sim->find_building_at(st->hover_hit.world_pos.x, st->hover_hit.world_pos.y);
+                        if (bid != 0 && st->sim->demolish_building(bid)) {
+                            if (st->audio && st->sfx_treefall) st->audio->play_sound(*st->sfx_treefall, false, 0.7f);
+                            if (st->inspected_building_id == bid) st->inspected_building_id = 0;
+                            set_banner(*st, "Edificio demolido (50% materiais reembolsados)!");
+                        } else if (st->audio && st->sfx_error) {
+                            st->audio->play_sound(*st->sfx_error, false, 0.6f);
+                        }
                     } else if (st->build_mode) {
                         const auto& sp = st->sim->spec(st->selected_build);
                         const int fw = (st->build_rot % 2 == 0) ? sp.footprint_w : sp.footprint_h;
@@ -596,6 +770,8 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                             set_banner(*st, "Local bloqueado ou recursos insuficientes!");
                         }
                     } else {
+                        const uint32_t bid = st->sim->find_building_at(st->hover_hit.world_pos.x, st->hover_hit.world_pos.y);
+                        st->inspected_building_id = bid;
                         const std::string info = st->sim->inspect_at(st->hover_hit.world_pos.x, st->hover_hit.world_pos.y);
                         if (!info.empty()) {
                             if (st->audio && st->sfx_click) st->audio->play_sound(*st->sfx_click, false, 0.5f);
@@ -614,16 +790,29 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (st->harvest_mode) {
                         const int n = st->sim->mark_harvest_rect(
                             st->drag_start_tx, st->drag_start_ty, st->hover_hit.tx, st->hover_hit.ty);
-                        if (n > 0 && st->audio && st->sfx_place) st->audio->play_sound(*st->sfx_place, false, 0.6f);
+                        if (n > 0 && st->audio && st->sfx_treefall) st->audio->play_sound(*st->sfx_treefall, false, 0.55f);
                         set_banner(*st, "Marcados " + std::to_string(n) + " arvores/minerios na area selecionada!");
-                    } else if (st->build_mode && st->selected_build == bani::game::BuildingType::DirtRoad) {
+                    } else if (st->build_mode && (st->selected_build == bani::game::BuildingType::DirtRoad ||
+                                                  st->selected_build == bani::game::BuildingType::StoneRoad)) {
+                        const bool is_stone = (st->selected_build == bani::game::BuildingType::StoneRoad);
                         const int laid = st->sim->place_road_line(
-                            st->drag_start_tx, st->drag_start_ty, st->hover_hit.tx, st->hover_hit.ty);
+                            st->drag_start_tx, st->drag_start_ty, st->hover_hit.tx, st->hover_hit.ty, is_stone);
                         if (laid > 0) {
                             if (st->audio && st->sfx_place) st->audio->play_sound(*st->sfx_place, false, 0.75f);
-                            set_banner(*st, "Estrada de terra tracada (" + std::to_string(laid) + " blocos).");
+                            set_banner(*st, std::string(is_stone ? "Estrada de pedra" : "Estrada de terra") +
+                                            " tracada (" + std::to_string(laid) + " blocos).");
                         } else if (st->audio && st->sfx_error) {
                             st->audio->play_sound(*st->sfx_error, false, 0.6f);
+                        }
+                    } else if (st->build_mode && st->selected_build == bani::game::BuildingType::WoodBridge) {
+                        const int laid = st->sim->place_bridge_line(
+                            st->drag_start_tx, st->drag_start_ty, st->hover_hit.tx, st->hover_hit.ty);
+                        if (laid > 0) {
+                            if (st->audio && st->sfx_place) st->audio->play_sound(*st->sfx_place, false, 0.8f);
+                            set_banner(*st, "Ponte de madeira construida (" + std::to_string(laid) + " blocos)!");
+                        } else if (st->audio && st->sfx_error) {
+                            st->audio->play_sound(*st->sfx_error, false, 0.65f);
+                            set_banner(*st, "Ponte requer 4 Madeira por bloco sobre agua/margem!");
                         }
                     }
                 }
@@ -657,6 +846,18 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == 'K') {
                 st->show_trade = !st->show_trade;
                 if (st->audio && st->sfx_click) st->audio->play_sound(*st->sfx_click, false, 0.55f);
+                return 0;
+            }
+            if (wp == 'G') {
+                st->show_minimap = !st->show_minimap;
+                return 0;
+            }
+            if (wp == 'L') {
+                st->show_event_log = !st->show_event_log;
+                return 0;
+            }
+            if (wp == 'N') {
+                st->show_new_game = !st->show_new_game;
                 return 0;
             }
             // Camera Bookmarks (Ctrl+1..5 save, Shift+1..5 recall) matching StringTable_gameKeys Camera0..4
@@ -810,7 +1011,7 @@ int main(int argc, char** argv) {
     bani::asset::SpriteSheet ui_sheet;
     bani::asset::Font font;
     bani::asset::StringTable seasons;
-    bani::asset::SoundBuffer music, sfx_place, sfx_error, sfx_click;
+    bani::asset::SoundBuffer music, sfx_place, sfx_error, sfx_click, sfx_fire, sfx_tornado, sfx_treefall, sfx_rain;
     bani::asset::AnimationGroup citizen_anims, chicken_anims, deer_anims, cow_anims, sheep_anims;
 
     ui_img.load(vfs, "Dialog\\SpriteSheetTexture_resource.crs");
@@ -839,6 +1040,10 @@ int main(int argc, char** argv) {
     sfx_place.load(vfs, "Audio\\UI\\PlacementThunk_resource.crs");
     sfx_error.load(vfs, "Audio\\UI\\PlacementError_resource.crs");
     sfx_click.load(vfs, "Audio\\UI\\ButtonUp_resource.crs");
+    sfx_fire.load(vfs, "Audio\\Effects\\FireEffect_version0.crs");
+    sfx_tornado.load(vfs, "Audio\\Effects\\TornadoEffect_version0.crs");
+    sfx_treefall.load(vfs, "Audio\\Effects\\TreeFallEffect_version0.crs");
+    sfx_rain.load(vfs, "Audio\\Effects\\RainEffect_version0.crs");
 
     bani::audio::AudioEngine audio;
     const bool audio_ok = audio.initialize();
@@ -870,7 +1075,7 @@ int main(int argc, char** argv) {
         return 3;
     }
 
-    bani::video::GpuTexture tex_ui, tex_font, tex_grass, tex_dirt, tex_snow, tex_rock, tex_road, tex_water, tex_reflect, tex_smoke, tex_splat;
+    bani::video::GpuTexture tex_ui, tex_font, tex_grass, tex_dirt, tex_snow, tex_rock, tex_road, tex_water, tex_reflect, tex_smoke, tex_splat, tex_minimap;
     renderer.create_texture(ui_img, tex_ui);
     renderer.create_texture(font_img, tex_font);
     if (!renderer.create_texture(grass_img, tex_grass)) renderer.create_solid_texture(82, 118, 62, 255, tex_grass);
@@ -928,7 +1133,19 @@ int main(int argc, char** argv) {
         load_render_model(vfs, renderer, house_b02_paths[v], house_build2_variants[v]);
     }
 
+    // Load StoneHouse visual variants 1..3 + AnimalShelter + 3D Stockpile Resource Piles
+    std::array<RenderModel, 3> stone_house_variants{};
+    const char* stone_house_paths[3] = {
+        "Models\\Buildings\\StoneHouse\\StoneHouse1Mesh_resource.crs",
+        "Models\\Buildings\\StoneHouse\\StoneHouse2Mesh_resource.crs",
+        "Models\\Buildings\\StoneHouse\\StoneHouse3Mesh_resource.crs",
+    };
+    for (size_t v = 0; v < 3; ++v) {
+        load_render_model(vfs, renderer, stone_house_paths[v], stone_house_variants[v]);
+    }
+
     RenderModel m_oak, m_apple, m_stone, m_iron, m_male, m_female, m_deer, m_chicken, m_cow, m_sheep, m_boat, m_wheat, m_corn;
+    RenderModel m_animal_shelter, m_pile_stone, m_pile_iron, m_pile_coal, m_pile_firewood;
     load_render_model(vfs, renderer, "Models\\NaturalResource\\Tree\\OakTreeMesh_resource.crs", m_oak);
     load_render_model(vfs, renderer, "Models\\NaturalResource\\FruitTrees\\AppleTreeMesh_resource.crs", m_apple);
     load_render_model(vfs, renderer, "Models\\NaturalResource\\Ore\\Ore01Mesh_resource.crs", m_stone);
@@ -942,6 +1159,11 @@ int main(int argc, char** argv) {
     load_render_model(vfs, renderer, "Models\\Buildings\\TradingPost\\BoatMesh_resource.crs", m_boat);
     load_render_model(vfs, renderer, "Models\\NaturalResource\\Crops\\WheatMesh_resource.crs", m_wheat);
     load_render_model(vfs, renderer, "Models\\NaturalResource\\Crops\\CornMesh_resource.crs", m_corn);
+    load_render_model(vfs, renderer, "Models\\Buildings\\AnimalShelter\\AnimalShelterMesh_resource.crs", m_animal_shelter);
+    load_render_model(vfs, renderer, "Models\\Resources\\StonePile2Mesh_resource.crs", m_pile_stone);
+    load_render_model(vfs, renderer, "Models\\Resources\\IronPile2Mesh_resource.crs", m_pile_iron);
+    load_render_model(vfs, renderer, "Models\\Resources\\CoalPile2Mesh_resource.crs", m_pile_coal);
+    load_render_model(vfs, renderer, "Models\\Resources\\FirewoodPile2Mesh_resource.crs", m_pile_firewood);
 
     std::vector<bani::asset::Vertex3D> t_verts, w_verts;
     std::vector<uint32_t> t_idx, w_idx;
@@ -952,13 +1174,15 @@ int main(int argc, char** argv) {
     renderer.create_mesh_raw(t_verts, t_idx, gpu_terrain);
     renderer.create_mesh_raw(w_verts, w_idx, gpu_water);
 
-    std::vector<uint8_t> splat_rgba;
+    std::vector<uint8_t> splat_rgba, minimap_rgba;
     int splat_w = 0, splat_h = 0;
     uint32_t last_splat_rev = UINT32_MAX;
     auto sync_terrain_splat = [&]() {
         if (sim.terrain().revision() != last_splat_rev) {
             sim.terrain().build_splat_rgba(splat_rgba, splat_w, splat_h);
             renderer.update_dynamic_texture(tex_splat, splat_rgba.data(), splat_w, splat_h);
+            sim.terrain().build_minimap_rgba(minimap_rgba);
+            renderer.update_dynamic_texture(tex_minimap, minimap_rgba.data(), sim.terrain().width(), sim.terrain().height());
             last_splat_rev = sim.terrain().revision();
         }
     };
@@ -967,6 +1191,10 @@ int main(int argc, char** argv) {
     const auto* logo = ui_sheet.find("Logo");
     const auto* walk_clip = citizen_anims.find_clip("Walk");
     const auto* idle_clip = citizen_anims.find_clip("Idle");
+    const auto* work_clip = citizen_anims.find_clip("Work");
+    if (!work_clip) work_clip = citizen_anims.find_clip("Chop");
+    if (!work_clip) work_clip = citizen_anims.find_clip("Build");
+    if (!work_clip) work_clip = walk_clip;
     const auto* chicken_walk_clip = chicken_anims.find_clip("Walk");
     const auto* deer_walk_clip = deer_anims.find_clip("Walk");
     const auto* cow_walk_clip = cow_anims.find_clip("Walk");
@@ -985,6 +1213,10 @@ int main(int argc, char** argv) {
     st.sfx_place = &sfx_place;
     st.sfx_error = &sfx_error;
     st.sfx_click = &sfx_click;
+    st.sfx_fire = &sfx_fire;
+    st.sfx_tornado = &sfx_tornado;
+    st.sfx_treefall = &sfx_treefall;
+    st.sfx_rain = &sfx_rain;
     st.music = &music;
 
     auto rescan_save_items = [&]() {
@@ -1025,46 +1257,103 @@ int main(int argc, char** argv) {
     load_cursor("Cursor\\Query_resource.crs", 8, 8, st.cur_query);
     load_cursor("Cursor\\Hand_resource.crs", 8, 4, st.cur_hand);
 
-    // Build clickable Banished bottom toolbar using real Dialog\SpriteSheet_resource.crs icons
+    // Build authentic Banished expandable Category Dock (7 categories + 8 utilities)
     struct TbDef { const char* sp; const char* tip; ToolbarAction act; int param; };
     const TbDef tb_defs[] = {
-        {"BuildHouse",           "[1] Wood House (Casa) | F=Variante", ToolbarAction::Build, 0},
-        {"BuildStorageBarn",     "[2] Storage Barn (Celeiro)",         ToolbarAction::Build, 1},
-        {"BuildCutterYard",      "[3] Woodcutter (Lenhador)",          ToolbarAction::Build, 2},
-        {"BuildGathererShelter", "[4] Gatherer Hut (Coletor)",         ToolbarAction::Build, 3},
-        {"BuildForesterLodge",   "[5] Forester Lodge (Silvicultor)",   ToolbarAction::Build, 4},
-        {"BuildWell",            "[6] Well (Poco - Apaga Incendio)",   ToolbarAction::Build, 5},
-        {"BuildChapel",          "[7] Chapel (Capela)",                ToolbarAction::Build, 6},
-        {"BuildToolMaker",       "[8] Blacksmith (Ferreiro)",          ToolbarAction::Build, 7},
-        {"BuildFishermansDock",  "[9] Fishing Dock (Pesca)",           ToolbarAction::Build, 8},
-        {"BuildTailor",          "Tailor (Alfaiate - Casacos)",        ToolbarAction::Build, 10},
-        {"BuildField",           "Crop Field (Trigo/Milho | F=Tipo)",  ToolbarAction::Build, 11},
-        {"BuildPasture",         "Pasture (Vacas/Ovelhas/Galinhas | F)", ToolbarAction::Build, 15},
-        {"BuildSchoolHouse",     "School House (Educacao +50%)",       ToolbarAction::Build, 12},
-        {"BuildHerbalist",       "Herbalist (Ervas Medicinais)",       ToolbarAction::Build, 13},
-        {"BuildDoctor",          "Hospital (Cura Doencas)",            ToolbarAction::Build, 14},
-        {"BuildTradingPost",     "Trading Post (Comercio | K=Troca)",  ToolbarAction::Build, 16},
-        {"BuildRoad",            "[0] Dirt Road (Arrastar Estrada)",   ToolbarAction::Build, 9},
-        {"ClearResources",       "[H] Colher/Limpar (Arrastar Caixa)", ToolbarAction::HarvestTool, 0},
-        {"ToolProfession",       "[F2] Janela de Profissoes (15)",     ToolbarAction::ToggleProfessions, 0},
-        {"ToolbarPause",         "[Espaco] Pausar / Retomar",          ToolbarAction::TogglePause, 0},
-        {"ToolbarPlay",          "Velocidade 1x",                      ToolbarAction::SpeedNormal, 0},
-        {"ToolbarFast",          "[+] Velocidade 2x / 5x / 10x",       ToolbarAction::SpeedFast, 0},
-        {"ToolCamera0",          "Camera 1 (Esq=Ir, Dir=Salvar)",      ToolbarAction::CamBookmark, 0},
-        {"ToolbarOptions",       "[Esc] Menu: Mods, Saves & Desastres", ToolbarAction::ToggleMenu, 0},
+        {"ToolbarHousing",   "Moradias (WoodHouse, StoneHouse, Hostel)",           ToolbarAction::OpenCategory, 0},
+        {"ToolbarTransport", "Transporte (Estrada Terra, Pedra, Ponte de Madeira)", ToolbarAction::OpenCategory, 1},
+        {"ToolbarStorage",   "Armazenamento & Comercio (Celeiro, Stockpile, Mercado, TradingPost)", ToolbarAction::OpenCategory, 2},
+        {"ToolbarService",   "Servicos (Poco, Escola, Hospital, Prefeitura, Capela, Cemiterio)",    ToolbarAction::OpenCategory, 3},
+        {"ToolbarFood",      "Alimentos (Plantacao, Pomar, Pasto, Coletor, Pesca, Cacador)",        ToolbarAction::OpenCategory, 4},
+        {"ToolbarResource",  "Recursos (Lenhador, Silvicultor, Ervas, Ferreiro, Alfaiate, Taverna, Mina, Pedreira)", ToolbarAction::OpenCategory, 5},
+        {"ToolbarRemove",    "Remocao & Colheita (Colher Area, Demolir Edificio)", ToolbarAction::OpenCategory, 6},
+        {"ToolProfession",   "[F2] Janela de Profissoes (20)",                     ToolbarAction::ToggleProfessions, 0},
+        {"ToolMap",          "[G] Minimapa Clicavel",                              ToolbarAction::ToggleMinimap, 0},
+        {"ToolEventLog",     "[L] Log de Eventos da Vila",                         ToolbarAction::ToggleEventLog, 0},
+        {"ToolbarPause",     "[Espaco] Pausar / Retomar",                          ToolbarAction::TogglePause, 0},
+        {"ToolbarPlay",      "Velocidade 1x",                                      ToolbarAction::SpeedNormal, 0},
+        {"ToolbarFast",      "[+] Velocidade 2x / 5x / 10x",                       ToolbarAction::SpeedFast, 0},
+        {"ToolCamera0",      "Camera 1 (Esq=Ir, Dir=Salvar)",                      ToolbarAction::CamBookmark, 0},
+        {"ToolbarOptions",   "[Esc] Menu: Novo Jogo, Mods, Saves & Desastres",     ToolbarAction::ToggleMenu, 0},
     };
-    const float btn_sz = 42.0f;
-    const float btn_gap = 4.0f;
+    const float btn_sz = 48.0f;
+    const float btn_gap = 6.0f;
     const size_t tb_cnt = sizeof(tb_defs) / sizeof(tb_defs[0]);
     const float total_tb_w = static_cast<float>(tb_cnt) * btn_sz + static_cast<float>(tb_cnt - 1) * btn_gap;
     const float tb_x0 = (1280.0f - total_tb_w) * 0.5f;
     for (size_t i = 0; i < tb_cnt; ++i) {
         st.toolbar.push_back({
             tb_x0 + static_cast<float>(i) * (btn_sz + btn_gap),
-            665.0f, btn_sz, btn_sz,
+            662.0f, btn_sz, btn_sz,
             tb_defs[i].sp, tb_defs[i].tip, tb_defs[i].act, tb_defs[i].param
         });
     }
+
+    auto make_sub = [&](const std::vector<TbDef>& defs) {
+        std::vector<ToolbarButton> out;
+        const float sw = 44.0f, sg = 5.0f;
+        const float tw = static_cast<float>(defs.size()) * sw + static_cast<float>(defs.size() - 1) * sg;
+        const float sx0 = (1280.0f - tw) * 0.5f;
+        for (size_t i = 0; i < defs.size(); ++i) {
+            out.push_back({sx0 + static_cast<float>(i) * (sw + sg), 594.0f, sw, sw, defs[i].sp, defs[i].tip, defs[i].act, defs[i].param});
+        }
+        return out;
+    };
+    st.category_menus = {
+        // 0: Housing
+        make_sub({
+            {"BuildHouse",      "[1] Wood House (16L 8S | F=Variante)",   ToolbarAction::Build, 0},
+            {"BuildStoneHouse", "Stone House (24L 40S 10I | -50% Lenha)", ToolbarAction::Build, 17},
+            {"BuildHostel",     "Boarding House (Abrigo 25 moradores)",   ToolbarAction::Build, 18},
+        }),
+        // 1: Transport
+        make_sub({
+            {"BuildRoad",      "[0] Dirt Road (Gratis | Arrastar)",         ToolbarAction::Build, 9},
+            {"BuildStoneRoad", "Stone Road (1S/bloco | +60% velocidade)",   ToolbarAction::Build, 28},
+            {"BuildBridge",    "Wooden Bridge (4L/bloco | Atravesse Rios)", ToolbarAction::Build, 29},
+        }),
+        // 2: Storage & Trade
+        make_sub({
+            {"BuildStorageBarn", "[2] Storage Barn (Celeiro)",              ToolbarAction::Build, 1},
+            {"BuildStorageYard", "Stockpile (Pilhas 3D de Pedra/Ferro/Carvao)", ToolbarAction::Build, 27},
+            {"BuildMarket",      "Market (Mercado Central | Vendor)",       ToolbarAction::Build, 19},
+            {"BuildTradingPost", "Trading Post (Barco no Rio | K=Comercio)",ToolbarAction::Build, 16},
+        }),
+        // 3: Services
+        make_sub({
+            {"BuildWell",        "[6] Well (Poco - Apaga Incendios)",       ToolbarAction::Build, 5},
+            {"BuildSchoolHouse", "School House (Educacao +50%)",            ToolbarAction::Build, 12},
+            {"BuildDoctor",      "Hospital (Cura Doencas)",                 ToolbarAction::Build, 14},
+            {"BuildTownHall",    "Town Hall (Prefeitura | Nomades & Stats)",ToolbarAction::Build, 20},
+            {"BuildChapel",      "[7] Chapel (Capela - Felicidade)",        ToolbarAction::Build, 6},
+            {"BuildCemetery",    "Cemetery (Cemiterio - Sepultamentos)",    ToolbarAction::Build, 25},
+        }),
+        // 4: Food
+        make_sub({
+            {"BuildField",           "Crop Field (Trigo/Milho | F=Tipo)",       ToolbarAction::Build, 11},
+            {"BuildOrchard",         "Orchard (Pomar de Macieiras 3D)",         ToolbarAction::Build, 26},
+            {"BuildPasture",         "Pasture (Vacas/Ovelhas/Galinhas | F)",    ToolbarAction::Build, 15},
+            {"BuildGathererShelter", "[4] Gatherer Hut (Coletor)",              ToolbarAction::Build, 3},
+            {"BuildFishermansDock",  "[9] Fishing Dock (Pesca)",                ToolbarAction::Build, 8},
+            {"BuildHunterLodge",     "Hunting Cabin (Carne + Couro)",           ToolbarAction::Build, 21},
+        }),
+        // 5: Resources
+        make_sub({
+            {"BuildCutterYard",    "[3] Woodcutter (Lenha)",                    ToolbarAction::Build, 2},
+            {"BuildForesterLodge", "[5] Forester Lodge (Madeira)",              ToolbarAction::Build, 4},
+            {"BuildHerbalist",     "Herbalist (Ervas Medicinais)",              ToolbarAction::Build, 13},
+            {"BuildToolMaker",     "[8] Blacksmith (Ferramentas/Aco)",          ToolbarAction::Build, 7},
+            {"BuildTailor",        "Tailor (Casacos de La/Couro)",              ToolbarAction::Build, 10},
+            {"BuildTavern",        "Tavern (Cerveja Ale + Felicidade)",         ToolbarAction::Build, 22},
+            {"BuildIronMine",      "Mine (Ferro/Carvao | F=Alternar)",          ToolbarAction::Build, 23},
+            {"BuildQuarry",        "Quarry (Pedreira - Extrai Pedra)",          ToolbarAction::Build, 24},
+        }),
+        // 6: Remove
+        make_sub({
+            {"ClearResources", "[H] Colher Arvores/Rochas (Arrastar Caixa)",    ToolbarAction::HarvestTool, 0},
+            {"ClearBuildings", "Demolir Edificio (Clique | +50% materiais)",    ToolbarAction::DemolishTool, 0},
+        }),
+    };
 
     float snow_clock = 0.0f;
 
@@ -1186,9 +1475,14 @@ int main(int argc, char** argv) {
             opts.ao_tex = rm->ao.valid() ? &rm->ao : nullptr;
             opts.billboard = rm->has_billboards;
             opts.roof_snow = rm->has_roof_snow;
-            opts.tint = n.marked_for_harvest
-                ? bani::video::Color4{1.25f, 0.95f, 0.55f, 1.0f}
-                : bani::video::Color4{1.0f, 1.0f, 1.0f, 1.0f};
+            const bool is_tree = (n.kind == bani::game::NaturalKind::OakTree || n.kind == bani::game::NaturalKind::AppleTree);
+            if (n.marked_for_harvest) {
+                opts.tint = {1.25f, 0.95f, 0.55f, 1.0f};
+            } else if (is_tree && sim.is_autumn()) {
+                opts.tint = {1.22f, 0.84f, 0.42f, 1.0f}; // Golden Banished Autumn foliage!
+            } else {
+                opts.tint = {1.0f, 1.0f, 1.0f, 1.0f};
+            }
             renderer.draw_mesh_ex(rm->mesh, world, rm->diffuse, opts);
         }
 
@@ -1220,6 +1514,59 @@ int main(int argc, char** argv) {
                 continue;
             }
 
+            // Render real 3D AppleTree rows inside completed Orchards!
+            if (b.type == bani::game::BuildingType::Orchard) {
+                if (!b.complete || !m_apple.loaded) continue;
+                const float o_scale = 0.45f + 0.55f * b.crop_growth;
+                for (int cy = 1; cy < sp.footprint_h; cy += 2) {
+                    for (int cx = 1; cx < sp.footprint_w; cx += 2) {
+                        const float wx = static_cast<float>(b.tx + cx) + 0.5f;
+                        const float wy = static_cast<float>(b.ty + cy) + 0.5f;
+                        const float wz = sim.terrain().height_at_world(wx, wy);
+                        const auto world = bani::math::Mat4::multiply(
+                            bani::math::Mat4::scale(o_scale),
+                            bani::math::Mat4::translation(wx, wy, wz));
+                        bani::video::D3D11Renderer::Draw3DOptions opts;
+                        opts.ao_tex = m_apple.ao.valid() ? &m_apple.ao : nullptr;
+                        opts.billboard = m_apple.has_billboards;
+                        if (sim.is_autumn()) opts.tint = {1.20f, 0.85f, 0.45f, 1.0f};
+                        renderer.draw_mesh_ex(m_apple.mesh, world, m_apple.diffuse, opts);
+                    }
+                }
+                continue;
+            }
+
+            // Render real 3D Resource Piles inside completed StorageYard (Stockpile)!
+            if (b.type == bani::game::BuildingType::StorageYard) {
+                if (!b.complete) continue;
+                const RenderModel* piles[4] = {&m_pile_stone, &m_pile_iron, &m_pile_coal, &m_pile_firewood};
+                const int amounts[4] = {sim.resources().stone, sim.resources().iron, sim.resources().coal, sim.resources().firewood};
+                for (int p = 0; p < 4; ++p) {
+                    if (amounts[p] <= 0 || !piles[p]->loaded) continue;
+                    const float wx = static_cast<float>(b.tx + 1 + (p % 2) * 2) + 0.5f;
+                    const float wy = static_cast<float>(b.ty + 1 + (p / 2) * 2) + 0.5f;
+                    const float wz = sim.terrain().height_at_world(wx, wy);
+                    const auto world = bani::math::Mat4::translation(wx, wy, wz);
+                    renderer.draw_mesh(piles[p]->mesh, world, piles[p]->diffuse, piles[p]->ao.valid() ? &piles[p]->ao : nullptr);
+                }
+                continue;
+            }
+
+            // Render AnimalShelter on edge of completed Pasture!
+            if (b.type == bani::game::BuildingType::Pasture) {
+                if (b.complete && m_animal_shelter.loaded) {
+                    const float wx = static_cast<float>(b.tx) + 1.5f;
+                    const float wy = static_cast<float>(b.ty) + 1.5f;
+                    const float wz = sim.terrain().height_at_world(wx, wy);
+                    const auto world = bani::math::Mat4::translation(wx, wy, wz);
+                    bani::video::D3D11Renderer::Draw3DOptions opts;
+                    opts.ao_tex = m_animal_shelter.ao.valid() ? &m_animal_shelter.ao : nullptr;
+                    opts.roof_snow = m_animal_shelter.has_roof_snow;
+                    renderer.draw_mesh_ex(m_animal_shelter.mesh, world, m_animal_shelter.diffuse, opts);
+                }
+                continue;
+            }
+
             // Multi-stage construction: Build01 (<50%) -> Build02 (50..99%) -> Complete (100%)
             const bool stage2 = !b.complete && (b.build_progress >= sp.work_required * 0.5f);
             const RenderModel* rm_ptr = b.complete ? &bldg_complete[idx]
@@ -1229,6 +1576,9 @@ int main(int argc, char** argv) {
                 const auto& cand = b.complete ? house_variants[vi]
                                               : (stage2 && house_build2_variants[vi].loaded ? house_build2_variants[vi] : house_build_variants[vi]);
                 if (cand.loaded) rm_ptr = &cand;
+            } else if (b.type == bani::game::BuildingType::StoneHouse && b.complete) {
+                const size_t vi = static_cast<size_t>(b.variant % 3);
+                if (stone_house_variants[vi].loaded) rm_ptr = &stone_house_variants[vi];
             }
             const RenderModel& rm = *rm_ptr;
             if (!rm.loaded) continue;
@@ -1237,13 +1587,15 @@ int main(int argc, char** argv) {
             const int fh = (b.rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
             const float wx = static_cast<float>(b.tx) + static_cast<float>(fw) * 0.5f;
             const float wy = static_cast<float>(b.ty) + static_cast<float>(fh) * 0.5f;
-            const float wz = sim.terrain().height_at_world(wx, wy);
+            float wz = sim.terrain().height_at_world(wx, wy);
+            if (b.type == bani::game::BuildingType::WoodBridge) wz = std::max(0.08f, wz);
             const auto world = bani::math::Mat4::multiply(
                 bani::math::Mat4::rotation_z(static_cast<float>(b.rotation) * 1.5707963f),
                 bani::math::Mat4::translation(wx, wy, wz));
             bani::video::D3D11Renderer::Draw3DOptions opts;
             opts.ao_tex = rm.ao.valid() ? &rm.ao : nullptr;
             opts.roof_snow = rm.has_roof_snow;
+            if (b.id == st.inspected_building_id) opts.tint = {1.22f, 1.18f, 0.88f, 1.0f};
             renderer.draw_mesh_ex(rm.mesh, world, rm.diffuse, opts);
         }
 
@@ -1252,7 +1604,12 @@ int main(int argc, char** argv) {
         for (const auto& c : sim.citizens()) {
             const RenderModel& rm = c.is_female ? m_female : m_male;
             if (!rm.loaded) continue;
-            const auto* clip = (c.task != bani::game::CitizenTask::Idle && walk_clip) ? walk_clip : idle_clip;
+            const bani::asset::AnimationClip* clip = idle_clip;
+            if (c.task == bani::game::CitizenTask::Building || c.task == bani::game::CitizenTask::Harvesting) {
+                clip = work_clip ? work_clip : walk_clip;
+            } else if (c.task != bani::game::CitizenTask::Idle) {
+                clip = walk_clip;
+            }
             bool has_skin = false;
             if (rm.is_skinned && clip && clip->sample_pose(c.anim_time, sampled_pose)) {
                 rm.raw_mesh.compute_skin_matrices(sampled_pose, skin_mats);
@@ -1411,12 +1768,19 @@ int main(int argc, char** argv) {
 
         renderer.begin_2d();
 
-        // Winter snowfall overlay particles
+        // Winter snowfall OR dynamic Spring/Autumn rainstorm overlay
         if (sim.is_winter()) {
             for (int i = 0; i < 64; ++i) {
                 const float sx = std::fmod(static_cast<float>(i * 97) + snow_clock * (25.0f + (i % 7) * 6.0f), 1280.0f);
                 const float sy = std::fmod(static_cast<float>(i * 53) + snow_clock * (70.0f + (i % 5) * 18.0f), 640.0f);
                 renderer.draw_rect(sx, sy, 3.0f, 3.0f, {0.95f, 0.97f, 1.0f, 0.72f});
+            }
+        } else if (sim.is_raining()) {
+            const int drops = static_cast<int>(90.0f * sim.rain_intensity());
+            for (int i = 0; i < drops; ++i) {
+                const float rx = std::fmod(static_cast<float>(i * 83) + snow_clock * 95.0f, 1280.0f);
+                const float ry = std::fmod(static_cast<float>(i * 47) + snow_clock * 520.0f, 640.0f);
+                renderer.draw_rect(rx, ry, 2.0f, 14.0f, {0.68f, 0.80f, 0.96f, 0.42f});
             }
         }
 
@@ -1479,9 +1843,10 @@ int main(int argc, char** argv) {
             const auto& btn = st.toolbar[i];
             const bool hovered = (static_cast<int>(i) == st.hovered_toolbar_idx);
             bool active = false;
-            if (btn.action == ToolbarAction::Build && st.build_mode && static_cast<int>(st.selected_build) == btn.param) active = true;
-            else if (btn.action == ToolbarAction::HarvestTool && st.harvest_mode) active = true;
+            if (btn.action == ToolbarAction::OpenCategory && st.open_category == btn.param) active = true;
             else if (btn.action == ToolbarAction::ToggleProfessions && st.show_professions) active = true;
+            else if (btn.action == ToolbarAction::ToggleMinimap && st.show_minimap) active = true;
+            else if (btn.action == ToolbarAction::ToggleEventLog && st.show_event_log) active = true;
             else if (btn.action == ToolbarAction::ToggleMenu && st.show_menu) active = true;
             else if (btn.action == ToolbarAction::TogglePause && st.paused) active = true;
             else if (btn.action == ToolbarAction::SpeedNormal && !st.paused && st.sim_speed <= 1.1f) active = true;
@@ -1502,8 +1867,41 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Status banner or hovered icon tooltip just above the icons
-        if (st.hovered_toolbar_idx >= 0 && static_cast<size_t>(st.hovered_toolbar_idx) < st.toolbar.size()) {
+        // Expandable Category Submenu Bar above dock
+        if (st.open_category >= 0 && static_cast<size_t>(st.open_category) < st.category_menus.size()) {
+            const auto& subs = st.category_menus[static_cast<size_t>(st.open_category)];
+            if (!subs.empty()) {
+                const float bx0 = subs.front().x - 8.0f;
+                const float bw = (subs.back().x + subs.back().w) - bx0 + 8.0f;
+                renderer.draw_rect(bx0, 588.0f, bw, 54.0f, {0.06f, 0.07f, 0.09f, 0.94f});
+                renderer.draw_rect(bx0, 588.0f, bw, 2.0f, {0.52f, 0.44f, 0.26f, 0.92f});
+                for (size_t i = 0; i < subs.size(); ++i) {
+                    const auto& sb = subs[i];
+                    const bool hov = (static_cast<int>(i) == st.hovered_sub_idx);
+                    const bool act = (sb.action == ToolbarAction::Build && st.build_mode && static_cast<int>(st.selected_build) == sb.param) ||
+                                     (sb.action == ToolbarAction::HarvestTool && st.harvest_mode) ||
+                                     (sb.action == ToolbarAction::DemolishTool && st.demolish_mode);
+                    renderer.draw_rect(sb.x, sb.y, sb.w, sb.h,
+                                       act ? bani::video::Color4{0.48f, 0.38f, 0.16f, 0.96f}
+                                           : (hov ? bani::video::Color4{0.26f, 0.30f, 0.38f, 0.95f}
+                                                  : bani::video::Color4{0.14f, 0.15f, 0.19f, 0.92f}));
+                    if (const auto* sp = ui_sheet.find(sb.sprite_name)) {
+                        const float sc = std::min((sb.w - 6.0f) / static_cast<float>(std::max(1, sp->width)),
+                                                  (sb.h - 6.0f) / static_cast<float>(std::max(1, sp->height)));
+                        const float dw = static_cast<float>(sp->width) * sc;
+                        const float dh = static_cast<float>(sp->height) * sc;
+                        renderer.draw_sprite(tex_ui, *sp, sb.x + (sb.w - dw) * 0.5f, sb.y + (sb.h - dh) * 0.5f, sc);
+                    }
+                }
+            }
+        }
+
+        // Status banner or hovered icon tooltip
+        if (st.open_category >= 0 && st.hovered_sub_idx >= 0 &&
+            static_cast<size_t>(st.hovered_sub_idx) < st.category_menus[static_cast<size_t>(st.open_category)].size()) {
+            const auto& sb = st.category_menus[static_cast<size_t>(st.open_category)][static_cast<size_t>(st.hovered_sub_idx)];
+            renderer.draw_text(font, tex_font, sb.tooltip, 16.0f, 643.0f, 0.78f, {0.99f, 0.93f, 0.62f, 1.0f});
+        } else if (st.hovered_toolbar_idx >= 0 && static_cast<size_t>(st.hovered_toolbar_idx) < st.toolbar.size()) {
             const auto& hbtn = st.toolbar[static_cast<size_t>(st.hovered_toolbar_idx)];
             renderer.draw_text(font, tex_font, hbtn.tooltip, 16.0f, 643.0f, 0.78f, {0.99f, 0.93f, 0.62f, 1.0f});
         } else if (st.banner_timer > 0.0f) {
@@ -1511,36 +1909,111 @@ int main(int argc, char** argv) {
             renderer.draw_text(font, tex_font, st.status_banner, 16.0f, 643.0f, 0.78f, {0.96f, 0.90f, 0.64f, 1.0f});
         }
 
-        // 1. Clickable Banished Professions Dialog (F2 - all 15 professions!)
+        // Clickable Top-Right Minimap (G)
+        if (st.show_minimap && !st.show_menu && tex_minimap.valid()) {
+            renderer.draw_rect(1118.0f, 78.0f, 152.0f, 152.0f, {0.06f, 0.07f, 0.09f, 0.92f});
+            renderer.draw_quad(tex_minimap, 1122.0f, 82.0f, 144.0f, 144.0f);
+            const float cx_px = 1122.0f + (st.cam_x / static_cast<float>(sim.terrain().width())) * 144.0f;
+            const float cy_px = 82.0f + (1.0f - st.cam_y / static_cast<float>(sim.terrain().height())) * 144.0f;
+            renderer.draw_rect(cx_px - 6.0f, cy_px - 6.0f, 12.0f, 2.0f, {1.0f, 0.92f, 0.30f, 0.95f});
+            renderer.draw_rect(cx_px - 6.0f, cy_px + 4.0f, 12.0f, 2.0f, {1.0f, 0.92f, 0.30f, 0.95f});
+            renderer.draw_rect(cx_px - 6.0f, cy_px - 6.0f, 2.0f, 12.0f, {1.0f, 0.92f, 0.30f, 0.95f});
+            renderer.draw_rect(cx_px + 4.0f, cy_px - 6.0f, 2.0f, 12.0f, {1.0f, 0.92f, 0.30f, 0.95f});
+        }
+
+        // Event Log Panel (L)
+        if (st.show_event_log && !st.show_menu) {
+            renderer.draw_rect(16.0f, 456.0f, 440.0f, 130.0f, {0.06f, 0.07f, 0.09f, 0.88f});
+            renderer.draw_text(font, tex_font, "Event Log (L)", 24.0f, 460.0f, 0.78f, {0.98f, 0.90f, 0.62f, 1.0f});
+            const auto& evs = sim.event_log();
+            const size_t start = evs.size() > 5 ? evs.size() - 5 : 0;
+            for (size_t i = start; i < evs.size(); ++i) {
+                renderer.draw_text(font, tex_font, evs[i], 24.0f, 482.0f + static_cast<float>(i - start) * 20.0f,
+                                   0.70f, {0.88f, 0.92f, 0.94f, 1.0f});
+            }
+        }
+
+        // Floating Building Inspector Window
+        if (st.inspected_building_id != 0 && !st.show_menu) {
+            if (const auto* ib = sim.find_building_by_id(st.inspected_building_id)) {
+                const auto& isp = sim.spec(ib->type);
+                renderer.draw_rect(668.0f, 86.0f, 416.0f, 202.0f, {0.07f, 0.08f, 0.10f, 0.94f});
+                renderer.draw_rect(668.0f, 86.0f, 416.0f, 36.0f, {0.16f, 0.14f, 0.11f, 0.96f});
+                renderer.draw_text(font, tex_font, std::string(isp.name) + " (#" + std::to_string(ib->id) + ")",
+                                   682.0f, 94.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
+                renderer.draw_rect(1048.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+                renderer.draw_text(font, tex_font, "X", 1056.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+
+                const std::string st_line = ib->complete
+                    ? (ib->work_paused ? "Status: PAUSADO" : "Status: Ativo")
+                    : ("Em obra: " + std::to_string(static_cast<int>(100.0f * ib->build_progress / std::max(0.1f, isp.work_required))) + "%");
+                renderer.draw_text(font, tex_font, st_line, 682.0f, 134.0f, 0.82f, {0.86f, 0.94f, 0.88f, 1.0f});
+
+                std::string extra = "Pegada: " + std::to_string(isp.footprint_w) + "x" + std::to_string(isp.footprint_h);
+                if (ib->type == bani::game::BuildingType::Cemetery) extra = "Sepulturas: " + std::to_string(ib->graves_used) + "/24";
+                else if (ib->type == bani::game::BuildingType::TownHall) extra = "Nomades aguardando: " + std::to_string(sim.pending_nomads());
+                else if (ib->type == bani::game::BuildingType::IronMine) extra = std::string("Extracao: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Carvao");
+                else if (ib->type == bani::game::BuildingType::CropField) extra = std::string("Cultura: ") + ((ib->variant % 2 == 0) ? "Trigo" : "Milho");
+                else if (ib->type == bani::game::BuildingType::Pasture) {
+                    static const char* SP[3] = {"Vacas", "Ovelhas", "Galinhas"};
+                    extra = std::string("Rebanho: ") + SP[ib->variant % 3];
+                }
+                renderer.draw_text(font, tex_font, extra, 682.0f, 166.0f, 0.80f, {0.88f, 0.90f, 0.94f, 1.0f});
+                renderer.draw_text(font, tex_font, "Ale:" + std::to_string(res.ale) + " Coal:" + std::to_string(res.coal) + " Leather:" + std::to_string(res.leather),
+                                   682.0f, 196.0f, 0.76f, {0.80f, 0.86f, 0.90f, 1.0f});
+
+                renderer.draw_rect(682.0f, 236.0f, 122.0f, 36.0f, {0.22f, 0.28f, 0.36f, 0.95f});
+                renderer.draw_text(font, tex_font, ib->work_paused ? "Retomar" : "Pausar", 710.0f, 244.0f, 0.80f, {0.95f, 0.98f, 1.0f, 1.0f});
+
+                const char* mid_lbl = (ib->type == bani::game::BuildingType::TownHall)
+                    ? (sim.pending_nomads() > 0 ? "Aceitar Nom." : "Chamar Nom.")
+                    : (ib->type == bani::game::BuildingType::TradingPost ? "Comercio" : "Variante");
+                renderer.draw_rect(814.0f, 236.0f, 130.0f, 36.0f, {0.22f, 0.36f, 0.24f, 0.95f});
+                renderer.draw_text(font, tex_font, mid_lbl, 830.0f, 244.0f, 0.80f, {0.95f, 1.0f, 0.95f, 1.0f});
+
+                renderer.draw_rect(954.0f, 236.0f, 116.0f, 36.0f, {0.46f, 0.18f, 0.18f, 0.95f});
+                renderer.draw_text(font, tex_font, "Demolir", 980.0f, 244.0f, 0.80f, {1.0f, 0.94f, 0.94f, 1.0f});
+            } else {
+                st.inspected_building_id = 0;
+            }
+        }
+
+        // 1. Clickable Banished Professions Dialog (F2 - all 20 professions in 2 columns!)
         if (st.show_professions) {
-            renderer.draw_rect(22.0f, 86.0f, 352.0f, 492.0f, {0.07f, 0.08f, 0.10f, 0.93f});
-            renderer.draw_rect(22.0f, 86.0f, 352.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.95f});
-            renderer.draw_text(font, tex_font, "Professions (F2)", 34.0f, 94.0f, 0.95f, {0.97f, 0.90f, 0.65f, 1.0f});
-            renderer.draw_rect(338.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
-            renderer.draw_text(font, tex_font, "X", 346.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+            renderer.draw_rect(22.0f, 86.0f, 624.0f, 364.0f, {0.07f, 0.08f, 0.10f, 0.94f});
+            renderer.draw_rect(22.0f, 86.0f, 624.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.96f});
+            renderer.draw_text(font, tex_font, "Professions (F2) - Todas as 20 Profissoes", 34.0f, 94.0f, 0.92f, {0.97f, 0.90f, 0.65f, 1.0f});
+            renderer.draw_rect(610.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 618.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
 
             static const char* PROF_SPRITES[static_cast<size_t>(bani::game::CitizenJob::Count)] = {
                 "ProfessionLaborer", "ProfessionBuilder", "ProfessionCutter", "ProfessionGatherer",
                 "ProfessionForester", "ProfessionToolMaker", "ProfessionFisherman", "ProfessionTailor",
                 "ProfessionFarmer", "ProfessionPriest", "ProfessionTeacher", "ProfessionHerbalist",
-                "ProfessionDoctor", "ProfessionHerdsman", "ProfessionTrader",
+                "ProfessionDoctor", "ProfessionHerdsman", "ProfessionTrader", "ProfessionHunter",
+                "ProfessionBrewer", "ProfessionMiner", "ProfessionStoneCutter", "ProfessionVendor",
             };
             for (int r = 0; r < static_cast<int>(bani::game::CitizenJob::Count); ++r) {
-                const float ry = 132.0f + static_cast<float>(r) * 29.0f;
+                const int col = r / 10;
+                const int row = r % 10;
+                const float x0 = (col == 0) ? 28.0f : 340.0f;
+                const float ry = 132.0f + static_cast<float>(row) * 31.0f;
                 const auto job = static_cast<bani::game::CitizenJob>(r);
-                if (r % 2 == 1) renderer.draw_rect(28.0f, ry, 340.0f, 26.0f, {0.11f, 0.12f, 0.15f, 0.7f});
+                if (row % 2 == 1) renderer.draw_rect(x0, ry, 296.0f, 28.0f, {0.11f, 0.12f, 0.15f, 0.7f});
                 if (const auto* ps = ui_sheet.find(PROF_SPRITES[r])) {
-                    renderer.draw_sprite(tex_ui, *ps, 34.0f, ry + 2.0f, 0.74f);
+                    renderer.draw_sprite(tex_ui, *ps, x0 + 4.0f, ry + 2.0f, 0.74f);
                 }
                 renderer.draw_text(font, tex_font, bani::game::VillageSimulation::job_name(job),
-                                   64.0f, ry + 2.0f, 0.80f, {0.90f, 0.93f, 0.95f, 1.0f});
+                                   x0 + 34.0f, ry + 3.0f, 0.78f, {0.90f, 0.93f, 0.95f, 1.0f});
                 renderer.draw_text(font, tex_font, std::to_string(sim.profession_count(job)),
-                                   232.0f, ry + 2.0f, 0.85f, {0.98f, 0.91f, 0.62f, 1.0f});
+                                   x0 + 188.0f, ry + 3.0f, 0.84f, {0.98f, 0.91f, 0.62f, 1.0f});
                 if (r > 0) {
-                    renderer.draw_rect(278.0f, ry + 2.0f, 30.0f, 22.0f, {0.24f, 0.24f, 0.28f, 0.95f});
-                    renderer.draw_text(font, tex_font, "-", 289.0f, ry + 0.0f, 0.85f, {1.0f, 0.95f, 0.95f, 1.0f});
-                    renderer.draw_rect(324.0f, ry + 2.0f, 30.0f, 22.0f, {0.22f, 0.34f, 0.24f, 0.95f});
-                    renderer.draw_text(font, tex_font, "+", 334.0f, ry + 0.0f, 0.85f, {0.95f, 1.0f, 0.95f, 1.0f});
+                    const float bx_m = (col == 0) ? 250.0f : 562.0f;
+                    const float bx_p = (col == 0) ? 286.0f : 598.0f;
+                    renderer.draw_rect(bx_m, ry + 3.0f, 28.0f, 22.0f, {0.24f, 0.24f, 0.28f, 0.95f});
+                    renderer.draw_text(font, tex_font, "-", bx_m + 10.0f, ry + 1.0f, 0.84f, {1.0f, 0.95f, 0.95f, 1.0f});
+                    renderer.draw_rect(bx_p, ry + 3.0f, 28.0f, 22.0f, {0.22f, 0.34f, 0.24f, 0.95f});
+                    renderer.draw_text(font, tex_font, "+", bx_p + 9.0f, ry + 1.0f, 0.84f, {0.95f, 1.0f, 0.95f, 1.0f});
                 }
             }
         }
@@ -1586,6 +2059,8 @@ int main(int argc, char** argv) {
             renderer.draw_rect(130.0f, 88.0f, 1020.0f, 528.0f, {0.07f, 0.08f, 0.10f, 0.96f});
             renderer.draw_rect(130.0f, 88.0f, 1020.0f, 44.0f, {0.16f, 0.14f, 0.11f, 0.98f});
             renderer.draw_text(font, tex_font, "Banished Menu - Mods (.pkm) & Savegames (.sav)", 152.0f, 98.0f, 1.0f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(940.0f, 96.0f, 158.0f, 28.0f, {0.22f, 0.36f, 0.24f, 0.96f});
+            renderer.draw_text(font, tex_font, "Novo Jogo (N)", 964.0f, 98.0f, 0.82f, {0.95f, 1.0f, 0.95f, 1.0f});
             renderer.draw_rect(1112.0f, 96.0f, 30.0f, 28.0f, {0.46f, 0.16f, 0.16f, 0.95f});
             renderer.draw_text(font, tex_font, "X", 1121.0f, 98.0f, 0.90f, {1.0f, 0.95f, 0.95f, 1.0f});
 
@@ -1646,6 +2121,32 @@ int main(int argc, char** argv) {
             renderer.draw_text(font, tex_font, "Carregar", 848.0f, 562.0f, 0.88f, {0.95f, 1.0f, 0.95f, 1.0f});
             renderer.draw_rect(978.0f, 552.0f, 150.0f, 42.0f, {0.46f, 0.18f, 0.18f, 0.96f});
             renderer.draw_text(font, tex_font, "Sair", 1032.0f, 562.0f, 0.88f, {1.0f, 0.94f, 0.94f, 1.0f});
+        }
+
+        // 3. New Game Configuration Dialog (N)
+        if (st.show_new_game) {
+            renderer.draw_rect(0.0f, 0.0f, 1280.0f, 720.0f, {0.0f, 0.0f, 0.0f, 0.50f});
+            renderer.draw_rect(340.0f, 140.0f, 600.0f, 380.0f, {0.07f, 0.08f, 0.10f, 0.97f});
+            renderer.draw_rect(340.0f, 140.0f, 600.0f, 44.0f, {0.16f, 0.14f, 0.11f, 0.98f});
+            renderer.draw_text(font, tex_font, "Novo Jogo - Configuracao do Mapa (N)", 360.0f, 150.0f, 0.98f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(902.0f, 148.0f, 30.0f, 28.0f, {0.46f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 911.0f, 150.0f, 0.90f, {1.0f, 0.95f, 0.95f, 1.0f});
+
+            static const char* CLIM[3] = {"Mild (Ameno)", "Fair (Equilibrado)", "Harsh (Rigoroso)"};
+            static const char* DIFF[3] = {"Easy (Muitos Recursos)", "Medium (Padrao)", "Hard (Desafio)"};
+            auto draw_opt = [&](float y, const char* lbl, const std::string& val) {
+                renderer.draw_text(font, tex_font, lbl, 368.0f, y + 6.0f, 0.86f, {0.88f, 0.92f, 0.96f, 1.0f});
+                renderer.draw_rect(540.0f, y, 340.0f, 36.0f, {0.16f, 0.19f, 0.24f, 0.95f});
+                renderer.draw_text(font, tex_font, val, 560.0f, y + 6.0f, 0.86f, {0.98f, 0.92f, 0.68f, 1.0f});
+            };
+            draw_opt(200.0f, "Terreno:", st.new_game_cfg.terrain_style == bani::game::TerrainStyle::Valleys ? "Valleys (Vales)" : "Mountains (Montanhas)");
+            draw_opt(246.0f, "Clima:", CLIM[st.new_game_cfg.climate % 3]);
+            draw_opt(292.0f, "Dificuldade:", DIFF[st.new_game_cfg.difficulty % 3]);
+            draw_opt(338.0f, "Desastres:", st.new_game_cfg.disasters ? "Ativados (ON)" : "Desativados (OFF)");
+            draw_opt(384.0f, "Seed:", std::to_string(st.new_game_cfg.seed) + "  (clique para sortear)");
+
+            renderer.draw_rect(500.0f, 452.0f, 280.0f, 44.0f, {0.22f, 0.40f, 0.24f, 0.96f});
+            renderer.draw_text(font, tex_font, "Iniciar Nova Vila", 554.0f, 462.0f, 0.95f, {0.96f, 1.0f, 0.94f, 1.0f});
         }
 
         renderer.end_frame(!smoke_test);

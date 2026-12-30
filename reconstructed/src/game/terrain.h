@@ -17,6 +17,13 @@ enum class TileState : uint8_t {
     Iron = 5,
     Building = 6,
     Road = 7,
+    StoneRoad = 8,
+    Bridge = 9,
+};
+
+enum class TerrainStyle : uint8_t {
+    Valleys = 0,
+    Mountains = 1,
 };
 
 struct RayHit {
@@ -29,7 +36,7 @@ struct RayHit {
 // Procedural Banished-style Z-up terrain grid (1 tile = 1.0 world unit) with river and raycast picking.
 class Terrain {
 public:
-    void generate(int width, int height, uint32_t seed);
+    void generate(int width, int height, uint32_t seed, TerrainStyle style = TerrainStyle::Valleys);
     void load_from_heightmap(int width, int height, const std::vector<float>& vertex_heights, uint32_t seed);
 
     int width() const { return width_; }
@@ -59,6 +66,9 @@ public:
 
     // Builds an RGBA8 terrain splat map (R=AO, G=Rock, B=Dirt, A=Road) matching shader_terrain_ps.asm.
     void build_splat_rgba(std::vector<uint8_t>& out_rgba, int& out_w, int& out_h) const;
+
+    // Builds a width x height RGBA8 top-down minimap texture (river, hills, forest, roads, bridges, buildings).
+    void build_minimap_rgba(std::vector<uint8_t>& out_rgba) const;
 
     // Raycasts a world-space ray (origin, dir) against the terrain surface.
     RayHit raycast(const math::Vec3& ray_origin, const math::Vec3& ray_dir, float max_dist = 200.0f) const;

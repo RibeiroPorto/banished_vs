@@ -26,25 +26,39 @@ Os controles abaixo replicam os mapeamentos oficiais de `Dialog\StringTable_game
 | :--- | :--- |
 | **`1` – `9`, `0`** | Atalhos diretos de construção (`WoodHouse` até `DirtRoad`) |
 | **`R` / `T`** | Girar estrutura 90° à esquerda / direita |
-| **`F`** | Alternar variante do modelo (`WoodHouse 1/2/3`, `Trigo/Milho` em `CropField`, `Vacas/Ovelhas/Galinhas` em `Pasture`) |
+| **`F`** | Alternar variante do modelo (`WoodHouse 1/2/3`, `StoneHouse 1/2/3`, `Trigo/Milho` em `CropField`, `Vacas/Ovelhas/Galinhas` em `Pasture`) |
 | **`H` ou `F8`** | Ferramenta de Colheita/Limpeza (arraste com `LMB` para marcar área) |
 | **`Espaço` ou `P`** | Pausar / Retomar simulação |
 | **`+` / `-`** | Alterar velocidade (`1x`, `2x`, `5x`, `10x`) |
-| **`F2`** | Abrir / Fechar **Janela de Profissões** (15 profissões clicáveis) |
+| **`F2`** | Abrir / Fechar **Janela de Profissões** (20 profissões clicáveis em 2 colunas) |
 | **`K`** | Abrir / Fechar **Janela de Comércio** (`TradingPost` + barco mercador) |
+| **`G`** | Abrir / Fechar **Minimapa 2D Clicável** no canto superior direito |
+| **`L`** | Abrir / Fechar **Histórico de Eventos** (`Event Log`) |
+| **`N`** | Abrir / Fechar **Diálogo de Novo Jogo** (Seed, *Valleys*/*Mountains*, Clima, Dificuldade) |
 | **`F10` / `F11`** (ou `F5` / `F9`) | Salvar / Carregar rapidamente em `.sav` v2 |
 | **`M`** | Alternar música de fundo |
-| **`Esc`** | Cancelar ferramenta ou abrir **Menu Principal (Mods `.pkm`, Saves `.sav` e Desastres)** |
+| **`Esc`** | Cancelar ferramenta, fechar janelas ou abrir **Menu Principal (Novo Jogo, Mods `.pkm`, Saves `.sav` e Desastres)** |
+
+---
+
+## Interface Clássica Expandida
+
+- **Dock de 7 Categorias**: barra inferior expansível no estilo oficial do *Banished* agrupando todas as **30 construções** em `Housing` (`WoodHouse`, `StoneHouse`, `Hostel`), `Transport` (`DirtRoad`, `StoneRoad`, `WoodBridge`, `TradingPost`), `Storage` (`StorageBarn`, `StorageYard`, `Market`), `Services` (`Well`, `SchoolHouse`, `Hospital`, `TownHall`, `Chapel`, `Cemetery`), `Food` (`CropField`, `Orchard`, `Pasture`, `FishermansDock`, `HunterLodge`, `GathererShelter`), `Resources` (`CutterYard`, `ForesterLodge`, `Herbalist`, `Blacksmith`, `Tailor`, `Tavern`, `IronMine`, `Quarry`) e `Remove` (limpeza), além de 8 botões utilitários (`Profissões`, `Minimapa`, `Eventos`, `Comércio`, `Novo Jogo`, `Pausa`, `Velocidade`, `Menu`).
+- **Inspetor Flutuante de Edifícios**: clique com `LMB` em qualquer construção no mapa para ver progresso/status e executar ações diretas: **Pausar/Retomar Produção**, **Alternar Variante**, **Aceitar/Recusar Nômades** (na `TownHall`), **Abrir Comércio** (no `TradingPost`) ou **Demolir** (recuperando 50% dos materiais).
+- **Minimapa 2D Interativo (`G`)**: renderizado dinamicamente na GPU com terreno, rio, estradas, pontes, edifícios e cidadãos; clique em qualquer ponto para mover a câmera instantaneamente.
 
 ---
 
 ## Sistemas de Jogabilidade
 
-- **Obras em 3 Estágios**: todas as construções evoluem visualmente de `Build01` (0–49%) → `Build02` (50–99%) → `Complete` (100%).
-- **Profissões (`F2`)**: `Laborer`, `Builder`, `Woodcutter`, `Gatherer`, `Forester`, `Blacksmith`, `Fisherman`, `Tailor`, `Farmer`, `Cleric`, `Teacher`, `Herbalist`, `Physician`, `Herdsman` e `Trader`.
+- **30 Construções & Obras em 3 Estágios**: todas as construções evoluem visualmente de `Build01` (0–49%) → `Build02` (50–99%) → `Complete` (100%). O `StorageYard` exibe pilhas 3D dinâmicas (`Stone`, `Iron`, `Coal`, `Firewood`) conforme o estoque da vila.
+- **Pontes e Estradas de Pedra**: arraste `WoodBridge` sobre o rio para construir pontes navegáveis pelo A*; estradas de terra (`DirtRoad`) e de pedra (`StoneRoad`) aceleram progressivamente o deslocamento dos cidadãos.
+- **20 Profissões (`F2`)**: `Laborer`, `Builder`, `Woodcutter`, `Gatherer`, `Forester`, `Blacksmith`, `Fisherman`, `Tailor`, `Farmer`, `Cleric`, `Teacher`, `Herbalist`, `Physician`, `Herdsman`, `Trader`, `Hunter`, `Brewer`, `Miner`, `Stonecutter` e `Vendor`.
+- **Ciclo de Vida, Cemitério & Nômades**: cidadãos envelhecem, formam famílias, geram filhos e morrem de velhice (≥ 78 anos) com sepultamento em `Cemetery` (preservando a felicidade). A `TownHall` atrai periodicamente grupos de **Nômades** que podem ser aceitos ou recusados pelo inspetor.
+- **Economia Completa & Limites (`ResourceLimits`)**: cadeias de `Coal` (`IronMine` → ferramentas de aço/aquecimento), `Leather` (`HunterLodge` → casacos no `Tailor`), `Ale` (`Tavern` usando frutas do `Orchard`), `Market` (distribuição local), `Quarry` (pedra) e `Hostel` (abrigo coletivo).
 - **Educação (`SchoolHouse`)**: crianças de 10 a 17 anos tornam-se estudantes com um `Teacher` ativo; ao completar 18 anos graduam-se como educados, aumentando a produção em até **+50%**.
 - **Saúde (`Herbalist` + `Hospital`)**: ervas medicinais (`Herbs`) mantêm a saúde elevada; o `Hospital` (`DoctorHouse`) com `Physician` cura rapidamente surtos de doença.
-- **Agricultura (`CropField`) e Pecuária (`Pasture`)**: safras 3D de trigo/milho crescem da primavera ao outono; pastos mantêm e reproduzem rebanhos animados de vacas, ovelhas (produzem `Wool` para o `Tailor`) e galinhas.
+- **Agricultura (`CropField` / `Orchard`) e Pecuária (`Pasture`)**: safras 3D de trigo/milho e pomares de macieiras (`AppleTree`) crescem da primavera ao outono; pastos mantêm e reproduzem rebanhos animados de vacas, ovelhas (`Wool`) e galinhas.
 - **Comércio Fluvial (`TradingPost` + Barco 3D)**: valores de escambo idênticos ao original (`Logs=2`, `Firewood=4`, `Food=1`, `Stone=7`, `Iron=5`, `Tools=8`, `Coats=15`, `Herbs=4`).
-- **Desastres**: incêndios em edifícios são apagados automaticamente por poços (`Well`) próximos; tornados 3D atravessam o vale derrubando árvores em sua trajetória.
-- **Saves Originais e Mods `.pkm`**: no menu `Esc`, você pode ativar/desativar mods `.pkm` da pasta `WinData` ao vivo e carregar tanto saves reconstruídos quanto saves reais (`.sav`) gerados pelo *Banished* original.
+- **Clima, Estações & Desastres**: folhagem dourada no outono, tempestades de chuva na primavera/outono com som real (`RainEffect`), neve no inverno, incêndios apagáveis por poços (`Well`) com som `FireEffect`, derrubada de árvores (`TreeFallEffect`) e tornados 3D (`TornadoEffect`).
+- **Saves Originais e Mods `.pkm`**: no menu `Esc`, você pode ativar/desativar mods `.pkm` da pasta `WinData` ao vivo e carregar tanto saves reconstruídos (v6 com `StoneRoad` e `WoodBridge`) quanto saves reais (`.sav`) gerados pelo *Banished* original.

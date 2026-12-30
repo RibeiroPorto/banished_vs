@@ -34,15 +34,15 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
 - **Terreno Multi-Camada (`shader_terrain_ps`) & Água Animada**:
   - Mapa dinâmico de *splatting* `192×192` (`R=AO`, `G=Rocha`, `B=Terra`, `A=Estrada`), projeção **tri-planar** de rochas em encostas, estradas visíveis (`RoadTileTexture`), neve `N.z^4` e absorção submersa `(0.025, 0.123, 0.190)`.
   - Água translúcida com fluxo duplo de UVs (`RiverWaterTexture`) e reflexos (`RiverReflectTexture`).
-- **Partículas 3D Billboard**: fumaça de chaminés (`ChimneySmokeTexture`), chamas aditivas de incêndios e funil 3D de tornado.
+- **Partículas 3D Billboard, Clima & Outono**: fumaça de chaminés (`ChimneySmokeTexture`), chamas aditivas de incêndios, funil 3D de tornado, folhagem dourada no outono e tempestades de chuva dinâmicas na primavera/outono.
 - **Cursores Nativos Win32**: 5 cursores convertidos diretamente de `Cursor\Arrow`, `Place`, `Move`, `Query` e `Hand_resource.crs`.
-- **Áudio XAudio2 Nativo**: reprodução simultânea de efeitos sonoros xWMA e trilha musical `.str`.
+- **Áudio XAudio2 Nativo**: reprodução simultânea de trilha musical `.str` e efeitos sonoros ambientais reais em xWMA (`RainEffect`, `FireEffect`, `TornadoEffect`, `TreeFallEffect`).
 
 ### 3. Simulação Jogável & Interface (`bani_game_core` + `bani_game`)
-- **17 Tipos de Construção** com obras em 3 estágios (`Build01 → Build02 → Complete`) e variantes visuais (`WoodHouse1/2/3`, Trigo/Milho, Vacas/Ovelhas/Galinhas).
-- **15 Profissões Atribuíveis (`F2`)** com ícones originais da `SpriteSheet`, pathfinding A* com bônus em estradas e ciclos sazonais completos (12 meses/estações).
-- **Sistemas Completos**: famílias e crescimento populacional, desgaste de ferramentas e casacos (`Blacksmith`/`Tailor`), agricultura sazonal 3D (`CropField`), pecuária em pastos (`Pasture`), educação (`SchoolHouse`, +50% produtividade), saúde/doenças (`Herbalist` + `Hospital`), comércio fluvial (`TradingPost` + barco mercador 3D + janela de escambo `K`) e desastres naturais (`Fire` apagável com `Well` + `Tornado` 3D).
-- **Menu Interativo (`Esc`)**: ativação dinâmica de mods `.pkm`, navegador de saves `.sav` com miniaturas reais `172×128` e carregamento de saves originais ou reconstruídos.
+- **30 Tipos de Construção e Infraestrutura (Catálogo Completo do Banished)** com obras em 3 estágios (`Build01 → Build02 → Complete`), variantes visuais (`WoodHouse1/2/3`, `StoneHouse1/2/3`, Trigo/Milho, Vacas/Ovelhas/Galinhas), **Pontes de Madeira (`WoodBridge`)** cruzando rios no A*, **Estradas de Pedra (`StoneRoad`)** mais rápidas e **Pátio de Estoque (`StorageYard`)** com pilhas 3D de recursos (`StonePile2`, `IronPile2`, `CoalPile2`, `FirewoodPile2`).
+- **20 Profissões Atribuíveis (`F2` em 2 colunas)** com ícones originais da `SpriteSheet`, pathfinding A* com bônus em estradas de terra/pedra e pontes, e ciclos sazonais completos (12 meses/estações).
+- **Sistemas Completos**: famílias, nascimentos, envelhecimento/mortalidade e sepultamento no `Cemetery`; **Nômades na Prefeitura (`TownHall`)**; demolição com reembolso de 50% e pausa individual de produção; limites de estoque (`ResourceLimits`) e economia completa (`Coal`, `Leather`, `Ale`, `Tavern`, `Market`, `HunterLodge`, `IronMine`, `Quarry`, `Orchard`, `Hostel`); educação (`SchoolHouse`, +50% produtividade); saúde/doenças (`Herbalist` + `Hospital`); comércio fluvial (`TradingPost` + barco 3D + janela `K`); desastres (`Fire` + `Well` + `Tornado` 3D); e animações específicas por tarefa (`Work`, `Chop`, `Build`, `Walk`).
+- **Interface Clássica Expandida**: **Dock expansível em 7 categorias** (`Housing`, `Transport`, `Storage`, `Services`, `Food`, `Resources`, `Remove`) + 8 botões utilitários, **Inspetor Flutuante de Edifícios** (Pausar/Retomar, Variante/Nômades/Comércio, Demolir), **Minimapa 2D Clicável (`G`)** na GPU, **Histórico de Eventos (`L`)**, **Diálogo de Novo Jogo (`N`)** com Seed/Terreno (*Valleys*/*Mountains*)/Clima/Dificuldade, e **Menu Principal (`Esc`)** com mods `.pkm` e navegador `.sav` com miniaturas `172×128`.
 
 ---
 
@@ -74,7 +74,7 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
     │   ├── audio/             # AudioEngine (XAudio2 xWMA)
     │   ├── game/              # Terrain, Pathfinder (A*), VillageSimulation
     │   └── app/               # banished_game.cpp (jogo jogável) e banished_preview.cpp (galeria 3D)
-    └── tests/                 # 6 suítes de testes automatizados (test_milestone1..6.cpp)
+    └── tests/                 # 7 suítes de testes automatizados (test_milestone1..7.cpp)
 ```
 
 ---
@@ -105,13 +105,14 @@ cmake --build reconstructed/build
 
 ## Suítes de Testes Automatizados
 
-O projeto possui **6 suítes de verificação** (`bani_tests` até `bani_tests6`) mais *smoke tests* GPU *headless*:
+O projeto possui **7 suítes de verificação** (`bani_tests` até `bani_tests7`) mais *smoke tests* GPU *headless*:
 - **Milestone 1 (`bani_tests`)**: `.pkg`, LZF, `StringTable`, xWMA/música, `ImageBuffer`, 216 `.crs`.
 - **Milestone 2 (`bani_tests2`)**: `SpriteSheet`, `Font`, D3D11 2D + XAudio2.
 - **Milestone 3 (`bani_tests3`)**: **251/251 malhas 3D**, UV/AO, `OakTree` billboard, `RoofSnow`, Shadow Map PCF, `RiverReflectTexture` cubemap, partículas 3D.
 - **Milestone 4 (`bani_tests4`)**: terreno procedural, A*, obras, `CropField`, famílias, 5/5 cursores nativos Win32, splatting `192×192` + água animada.
-- **Milestone 5 (`bani_tests5`)**: 12/12 mods `.pkm`, override de templates, leitura/importação do Bloco 1 de `Save0.sav`, escrita/leitura `.sav` v2, `AnimationGroup`.
+- **Milestone 5 (`bani_tests5`)**: 12/12 mods `.pkm`, override de templates, leitura/importação do Bloco 1 de `Save0.sav` (23 construções importadas), escrita/leitura `.sav` v2, `AnimationGroup`.
 - **Milestone 6 (`bani_tests6`)**: `SchoolHouse`, `Herbalist`, `Hospital`, `Pasture` (`Cow`/`Sheep`), doenças, `TradingPost` + `BoatMesh` + escambo, `Fire` + `Well`, `Tornado` 3D.
+- **Milestone 7 (`bani_tests7`)**: todos os 15 novos modelos 3D (`StoneHouse`, `Hostel`, `Market`, `TownHall`, `HunterLodge`, `Tavern`, `IronMine`, `Quarry`, `Cemetery`, `Orchard`, `WoodBridge` e 4 `ResourcePiles`), 4 SFX ambientais, ponte de madeira cruzando o rio no A*, `StoneRoad`, pausa/demolição, Nômades, `EventLog` e Minimapa GPU `96×96`.
 
 ---
 
