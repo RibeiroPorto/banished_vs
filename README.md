@@ -31,12 +31,14 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
   - **Folhagem Billboard** (`shader_billboard_vs`) com balanço ao vento e normal esférica de copa (`OakTree`, `AppleTree`).
   - **Neve em Telhados** (`OpaqueSnowMaterial`) modulada por `N.z` no inverno.
 - **Shadow Mapping Dinâmico PCF (`1024×1024`, `D32_FLOAT`)**: projeção solar ortográfica com amostragem PCF `3×3` aplicada em terreno e malhas (estáticas, *billboards* e *skinned*).
-- **Terreno Multi-Camada (`shader_terrain_ps`) & Água Animada**:
+- **Terreno Multi-Camada (`shader_terrain_ps`), TiledDecals & Água Animada**:
   - Mapa dinâmico de *splatting* `192×192` (`R=AO`, `G=Rocha`, `B=Terra`, `A=Estrada`), projeção **tri-planar** de rochas em encostas, estradas visíveis (`RoadTileTexture`), neve `N.z^4` e absorção submersa `(0.025, 0.123, 0.190)`.
+  - **8 TiledDecals Reais** (`Terrain\TiledDecals\*Texture`) projetados sobre o relevo sob `CropField`, `Orchard`, `Pasture`, `StorageYard`, fundações (`BuildingFootprint1/7`), seleção (`SelectArea`) e limpeza (`ClearArea`), além de **anéis 3D de raio de influência** e **visualizador de rotas de cidadãos (`U`)**.
   - Água translúcida com fluxo duplo de UVs (`RiverWaterTexture`) e reflexos (`RiverReflectTexture`).
 - **Partículas 3D Billboard, Clima & Outono**: fumaça de chaminés (`ChimneySmokeTexture`), chamas aditivas de incêndios, funil 3D de tornado, folhagem dourada no outono e tempestades de chuva dinâmicas na primavera/outono.
+- **Ícones de Status 3D Flutuantes (`StatusIcons\*`)**: projeção 3D→2D dos 16 ícones oficiais de edifícios (`WorkersUnavailable`, `WorkDisabled`, `LimitProduction`, `BuildingNoFuel`, `BuildingNoFood`, `BuildPaused`) e 12 ícones de cidadãos (`CitizenDisease`, `CitizenCold`, `CitizenFood`, `CitizenHome`, `CitizenTool`).
 - **Cursores Nativos Win32**: 5 cursores convertidos diretamente de `Cursor\Arrow`, `Place`, `Move`, `Query` e `Hand_resource.crs`.
-- **Áudio XAudio2 Nativo**: reprodução simultânea de trilha musical `.str` e efeitos sonoros ambientais reais em xWMA (`RainEffect`, `FireEffect`, `TornadoEffect`, `TreeFallEffect`).
+- **Áudio XAudio2 Completo**: mistura por canais (`Master`, `Music`, `Sfx`, `Ambient`), **playlist dinâmica com todas as 16 músicas sazonais/de evento** (`Audio\Music\*`), **9 SFX de UI** (`Audio\UI\*`), **24 SFX posicionais 3D de ferramentas** (`AxeChop`, `Hammer`, `PickAxe`, `Saw`, `Hoe`, `Anvil` × 4 variações), **12 SFX posicionais 3D de animais** (`Cow`, `Sheep`, `Chicken` × 4 variações) e **6 loops ambientais espaciais 3D** (`River`, `Wind`, `Crowd`, `Rain`, `Fire`, `Tornado`).
 
 ### 3. Simulação Jogável & Interface (`bani_game_core` + `bani_game`)
 - **30 Tipos de Construção e Infraestrutura (Catálogo Completo do Banished)** com obras em 3 estágios (`Build01 → Build02 → Complete`), variantes visuais (`WoodHouse1/2/3`, `StoneHouse1/2/3`, Trigo/Milho, Vacas/Ovelhas/Galinhas), **Pontes de Madeira (`WoodBridge`)** cruzando rios no A*, **Estradas de Pedra (`StoneRoad`)** mais rápidas e **Pátio de Estoque (`StorageYard`)** com pilhas 3D de recursos (`StonePile2`, `IronPile2`, `CoalPile2`, `FirewoodPile2`).
@@ -74,7 +76,7 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
     │   ├── audio/             # AudioEngine (XAudio2 xWMA)
     │   ├── game/              # Terrain, Pathfinder (A*), VillageSimulation
     │   └── app/               # banished_game.cpp (jogo jogável) e banished_preview.cpp (galeria 3D)
-    └── tests/                 # 7 suítes de testes automatizados (test_milestone1..7.cpp)
+    └── tests/                 # 8 suítes de testes automatizados (test_milestone1..8.cpp)
 ```
 
 ---
@@ -105,7 +107,7 @@ cmake --build reconstructed/build
 
 ## Suítes de Testes Automatizados
 
-O projeto possui **7 suítes de verificação** (`bani_tests` até `bani_tests7`) mais *smoke tests* GPU *headless*:
+O projeto possui **8 suítes de verificação** (`bani_tests` até `bani_tests8`) mais *smoke tests* GPU *headless*:
 - **Milestone 1 (`bani_tests`)**: `.pkg`, LZF, `StringTable`, xWMA/música, `ImageBuffer`, 216 `.crs`.
 - **Milestone 2 (`bani_tests2`)**: `SpriteSheet`, `Font`, D3D11 2D + XAudio2.
 - **Milestone 3 (`bani_tests3`)**: **251/251 malhas 3D**, UV/AO, `OakTree` billboard, `RoofSnow`, Shadow Map PCF, `RiverReflectTexture` cubemap, partículas 3D.
@@ -113,6 +115,7 @@ O projeto possui **7 suítes de verificação** (`bani_tests` até `bani_tests7`
 - **Milestone 5 (`bani_tests5`)**: 12/12 mods `.pkm`, override de templates, leitura/importação do Bloco 1 de `Save0.sav` (23 construções importadas), escrita/leitura `.sav` v2, `AnimationGroup`.
 - **Milestone 6 (`bani_tests6`)**: `SchoolHouse`, `Herbalist`, `Hospital`, `Pasture` (`Cow`/`Sheep`), doenças, `TradingPost` + `BoatMesh` + escambo, `Fire` + `Well`, `Tornado` 3D.
 - **Milestone 7 (`bani_tests7`)**: todos os 15 novos modelos 3D (`StoneHouse`, `Hostel`, `Market`, `TownHall`, `HunterLodge`, `Tavern`, `IronMine`, `Quarry`, `Cemetery`, `Orchard`, `WoodBridge` e 4 `ResourcePiles`), 4 SFX ambientais, ponte de madeira cruzando o rio no A*, `StoneRoad`, pausa/demolição, Nômades, `EventLog` e Minimapa GPU `96×96`.
+- **Milestone 8 (`bani_tests8`)**: áudio completo da Fase 3 (16 músicas, 9 SFX de UI, 24 SFX de ferramentas, 12 SFX de animais, 3 loops ambientais espaciais no XAudio2), `StatusIcons` (`16+12` sprites), 8 `TiledDecals`, projeção `world_to_screen` e renderização GPU `draw_world_tris`.
 
 ---
 

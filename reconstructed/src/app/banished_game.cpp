@@ -105,7 +105,8 @@ enum class ToolbarAction : uint8_t {
     ToggleProfessions = 8,
     ToggleMinimap = 9,
     ToggleEventLog = 10,
-    ToggleMenu = 11,
+    TogglePaths = 11,
+    ToggleMenu = 12,
 };
 
 struct SaveListItem {
@@ -123,6 +124,90 @@ struct ToolbarButton {
     int param = 0;
 };
 
+void append_terrain_decal_grid(std::vector<bani::video::D3D11Renderer::WorldVertex>& out,
+                               const bani::game::Terrain& terrain,
+                               int x0, int y0, int w, int h,
+                               float z_bias, float uv_tile,
+                               const bani::video::Color4& col) {
+    const int x1 = std::min(terrain.width() - 1, x0 + w);
+    const int y1 = std::min(terrain.height() - 1, y0 + h);
+    const int sx = std::max(0, x0);
+    const int sy = std::max(0, y0);
+    for (int ty = sy; ty < y1; ++ty) {
+        for (int tx = sx; tx < x1; ++tx) {
+            const float fx0 = static_cast<float>(tx);
+            const float fy0 = static_cast<float>(ty);
+            const float fx1 = fx0 + 1.0f;
+            const float fy1 = fy0 + 1.0f;
+            const float z00 = terrain.height_at_world(fx0, fy0) + z_bias;
+            const float z10 = terrain.height_at_world(fx1, fy0) + z_bias;
+            const float z11 = terrain.height_at_world(fx1, fy1) + z_bias;
+            const float z01 = terrain.height_at_world(fx0, fy1) + z_bias;
+            const float u0 = static_cast<float>(tx - x0) * uv_tile;
+            const float v0 = static_cast<float>(ty - y0) * uv_tile;
+            const float u1 = u0 + uv_tile;
+            const float v1 = v0 + uv_tile;
+            out.push_back({{fx0, fy0, z00}, u0, v0, col});
+            out.push_back({{fx1, fy0, z10}, u1, v0, col});
+            out.push_back({{fx1, fy1, z11}, u1, v1, col});
+            out.push_back({{fx0, fy0, z00}, u0, v0, col});
+            out.push_back({{fx1, fy1, z11}, u1, v1, col});
+            out.push_back({{fx0, fy1, z01}, u0, v1, col});
+        }
+    }
+}
+
+void append_ground_ring(std::vector<bani::video::D3D11Renderer::WorldVertex>& out,
+                        const bani::game::Terrain& terrain,
+                        float cx, float cy, float radius, float thickness,
+                        const bani::video::Color4& col) {
+    if (radius <= 0.5f) return;
+    constexpr int SEGS = 64;
+    const float r_in = std::max(0.2f, radius - thickness * 0.5f);
+    const float r_out = radius + thickness * 0.5f;
+    for (int i = 0; i < SEGS; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(SEGS)) * 6.2831853f;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(SEGS)) * 6.2831853f;
+        const float c0 = std::cos(a0), s0 = std::sin(a0);
+        const float c1 = std::cos(a1), s1 = std::sin(a1);
+        const float ix0 = cx + c0 * r_in,  iy0 = cy + s0 * r_in;
+        const float ox0 = cx + c0 * r_out, oy0 = cy + s0 * r_out;
+        const float ix1 = cx + c1 * r_in,  iy1 = cy + s1 * r_in;
+        const float ox1 = cx + c1 * r_out, oy1 = cy + s1 * r_out;
+        const float zi0 = std::max(0.05f, terrain.height_at_world(ix0, iy0)) + 0.14f;
+        const float zo0 = std::max(0.05f, terrain.height_at_world(ox0, oy0)) + 0.14f;
+        const float zi1 = std::max(0.05f, terrain.height_at_world(ix1, iy1)) + 0.14f;
+        const float zo1 = std::max(0.05f, terrain.height_at_world(ox1, oy1)) + 0.14f;
+        out.push_back({{ix0, iy0, zi0}, 0.0f, 0.0f, col});
+        out.push_back({{ox0, oy0, zo0}, 1.0f, 0.0f, col});
+        out.push_back({{ox1, oy1, zo1}, 1.0f, 1.0f, col});
+        out.push_back({{ix0, iy0, zi0}, 0.0f, 0.0f, col});
+        out.push_back({{ox1, oy1, zo1}, 1.0f, 1.0f, col});
+        out.push_back({{ix1, iy1, zi1}, 0.0f, 1.0f, col});
+    }
+}
+
+void append_ground_segment(std::vector<bani::video::D3D11Renderer::WorldVertex>& out,
+                           const bani::game::Terrain& terrain,
+                           float x0, float y0, float x1, float y1,
+                           float half_width, float z_bias,
+                           const bani::video::Color4& col) {
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 0.05f) return;
+    const float nx = (-dy / len) * half_width;
+    const float ny = (dx / len) * half_width;
+    const float z0 = std::max(0.05f, terrain.height_at_world(x0, y0)) + z_bias;
+    const float z1 = std::max(0.05f, terrain.height_at_world(x1, y1)) + z_bias;
+    out.push_back({{x0 - nx, y0 - ny, z0}, 0.0f, 0.0f, col});
+    out.push_back({{x0 + nx, y0 + ny, z0}, 1.0f, 0.0f, col});
+    out.push_back({{x1 + nx, y1 + ny, z1}, 1.0f, 1.0f, col});
+    out.push_back({{x0 - nx, y0 - ny, z0}, 0.0f, 0.0f, col});
+    out.push_back({{x1 + nx, y1 + ny, z1}, 1.0f, 1.0f, col});
+    out.push_back({{x1 - nx, y1 - ny, z1}, 0.0f, 1.0f, col});
+}
+
 struct GameUIState {
     bani::game::VillageSimulation* sim = nullptr;
     bani::audio::AudioEngine* audio = nullptr;
@@ -133,6 +218,12 @@ struct GameUIState {
     const bani::asset::SoundBuffer* sfx_place = nullptr;
     const bani::asset::SoundBuffer* sfx_error = nullptr;
     const bani::asset::SoundBuffer* sfx_click = nullptr;
+    const bani::asset::SoundBuffer* sfx_btn_down = nullptr;
+    const bani::asset::SoundBuffer* sfx_move = nullptr;
+    const bani::asset::SoundBuffer* sfx_drag_begin = nullptr;
+    const bani::asset::SoundBuffer* sfx_drag_end = nullptr;
+    const bani::asset::SoundBuffer* sfx_alert = nullptr;
+    const bani::asset::SoundBuffer* sfx_warning = nullptr;
     const bani::asset::SoundBuffer* sfx_fire = nullptr;
     const bani::asset::SoundBuffer* sfx_tornado = nullptr;
     const bani::asset::SoundBuffer* sfx_treefall = nullptr;
@@ -160,6 +251,8 @@ struct GameUIState {
     int last_my = 0;
     int mouse_x = 640;
     int mouse_y = 360;
+    int last_hover_tx = -1;
+    int last_hover_ty = -1;
 
     bool build_mode = false;
     bool harvest_mode = false;
@@ -177,14 +270,16 @@ struct GameUIState {
     bool paused = false;
     float sim_speed = 1.0f;
     bool music_on = true;
+    std::string current_music_track;
 
-    // Interactive Banished in-game dialogs (F2 Professions + K Trade + Esc Menu + New Game + Inspector + Minimap + Event Log)
+    // Interactive Banished in-game dialogs (F2 Professions + K Trade + Esc Menu + New Game + Inspector + Minimap + Event Log + Path Overlay)
     bool show_professions = false;
     bool show_trade = false;
     bool show_menu = false;
     bool show_new_game = false;
     bool show_minimap = true;
     bool show_event_log = false;
+    bool show_paths = false;
     uint32_t inspected_building_id = 0;
     int open_category = -1;
     bani::game::NewGameSettings new_game_cfg{};
@@ -199,7 +294,7 @@ struct GameUIState {
     int hovered_sub_idx = -1;
 
     bani::game::RayHit hover_hit{};
-    std::string status_banner = "Banished Reconstructed | [F2] Profissoes | [Esc] Mods & Saves | [MMB] Girar | [R/T] Rotacao | [F] Variante";
+    std::string status_banner = "Banished Reconstructed | [F2] Profissoes | [U] Rotas | [G] Mapa | [L] Eventos | [Esc] Menu";
     float banner_timer = 12.0f;
     std::filesystem::path save_path = R"(D:\projects\bani\04_dumps\reconstructed_village.sav)";
 };
@@ -257,7 +352,8 @@ void select_building_tool(GameUIState& st, bani::game::BuildingType bt) {
 }
 
 void trigger_toolbar_button(GameUIState& st, const ToolbarButton& btn, bool right_click) {
-    if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+    if (st.audio && st.sfx_btn_down) st.audio->play_ui(*st.sfx_btn_down, 0.55f);
+    else if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
     switch (btn.action) {
         case ToolbarAction::Build:
             select_building_tool(st, static_cast<bani::game::BuildingType>(btn.param));
@@ -312,6 +408,10 @@ void trigger_toolbar_button(GameUIState& st, const ToolbarButton& btn, bool righ
             break;
         case ToolbarAction::ToggleEventLog:
             st.show_event_log = !st.show_event_log;
+            break;
+        case ToolbarAction::TogglePaths:
+            st.show_paths = !st.show_paths;
+            set_banner(st, st.show_paths ? "Visualizador de Rotas (U) ATIVADO" : "Visualizador de Rotas (U) desativado");
             break;
         case ToolbarAction::ToggleMenu:
             st.show_menu = !st.show_menu;
@@ -746,6 +846,7 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         st->drag_start_my = my;
                         st->drag_start_tx = st->hover_hit.tx;
                         st->drag_start_ty = st->hover_hit.ty;
+                        if (st->audio && st->sfx_drag_begin) st->audio->play_ui(*st->sfx_drag_begin, 0.55f);
                         SetCapture(hwnd);
                     } else if (st->demolish_mode) {
                         const uint32_t bid = st->sim->find_building_at(st->hover_hit.world_pos.x, st->hover_hit.world_pos.y);
@@ -786,6 +887,7 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (st && st->lmb_area_drag) {
                 st->lmb_area_drag = false;
                 ReleaseCapture();
+                if (st->audio && st->sfx_drag_end) st->audio->play_ui(*st->sfx_drag_end, 0.55f);
                 if (st->sim && st->hover_hit.hit) {
                     if (st->harvest_mode) {
                         const int n = st->sim->mark_harvest_rect(
@@ -860,6 +962,12 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 st->show_new_game = !st->show_new_game;
                 return 0;
             }
+            if (wp == 'U') {
+                st->show_paths = !st->show_paths;
+                if (st->audio && st->sfx_click) st->audio->play_ui(*st->sfx_click, 0.55f);
+                set_banner(*st, st->show_paths ? "Visualizador de Rotas (U) ATIVADO" : "Visualizador de Rotas (U) desativado");
+                return 0;
+            }
             // Camera Bookmarks (Ctrl+1..5 save, Shift+1..5 recall) matching StringTable_gameKeys Camera0..4
             if (wp >= '1' && wp <= '5') {
                 const int slot = static_cast<int>(wp - '1');
@@ -929,13 +1037,14 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (st->sim->load_banished_sav(st->save_path, &meta)) {
                     set_banner(*st, "Savegame carregado: " + meta.town_name + " (mods=" + std::to_string(meta.mods.size()) + ")");
                 }
-            } else if (wp == 'M' && st->audio && st->music) {
+            } else if (wp == 'M' && st->audio) {
                 if (st->music_on) {
-                    st->audio->stop_all();
+                    st->audio->stop_tagged("music");
                     st->music_on = false;
+                    set_banner(*st, "Musica silenciada [M]");
                 } else {
-                    st->audio->play_sound(*st->music, true, 0.35f);
                     st->music_on = true;
+                    set_banner(*st, "Musica reativada [M]");
                 }
             }
             return 0;
@@ -1006,16 +1115,26 @@ int main(int argc, char** argv) {
     mod_mgr.mount_enabled(vfs);
     auto enabled_mods = mod_mgr.enabled_mods();
 
-    // Load Banished UI, strings, animations, and audio
-    bani::asset::ImageBuffer ui_img, font_img, grass_img, dirt_img, snow_img, rock_img, road_img, water_img, reflect_img, smoke_img;
-    bani::asset::SpriteSheet ui_sheet;
+    // Load Banished UI, StatusIcons, TiledDecals, strings, animations, and full Phase 3 audio
+    bani::asset::ImageBuffer ui_img, font_img, bicon_img, cicon_img;
+    bani::asset::ImageBuffer grass_img, dirt_img, snow_img, rock_img, road_img, water_img, reflect_img, smoke_img;
+    bani::asset::ImageBuffer dec_crop_img, dec_orch_img, dec_past_img, dec_yard_img, dec_fp1_img, dec_fp7_img, dec_sel_img, dec_clr_img;
+    bani::asset::SpriteSheet ui_sheet, bicon_sheet, cicon_sheet;
     bani::asset::Font font;
     bani::asset::StringTable seasons;
-    bani::asset::SoundBuffer music, sfx_place, sfx_error, sfx_click, sfx_fire, sfx_tornado, sfx_treefall, sfx_rain;
+    bani::asset::SoundBuffer music;
+    bani::asset::SoundBuffer sfx_place, sfx_error, sfx_click, sfx_btn_down, sfx_move, sfx_drag_begin, sfx_drag_end, sfx_alert, sfx_warning;
+    bani::asset::SoundBuffer sfx_fire, sfx_tornado, sfx_treefall, sfx_rain, sfx_river, sfx_wind, sfx_crowd;
+    std::array<std::vector<bani::asset::SoundBuffer>, 6> sfx_tools;   // 0=Axe,1=Hammer,2=PickAxe,3=Saw,4=Hoe,5=Anvil
+    std::array<std::vector<bani::asset::SoundBuffer>, 3> sfx_animals; // 0=Cow,1=Sheep,2=Chicken
     bani::asset::AnimationGroup citizen_anims, chicken_anims, deer_anims, cow_anims, sheep_anims;
 
     ui_img.load(vfs, "Dialog\\SpriteSheetTexture_resource.crs");
     ui_sheet.load(vfs, "Dialog\\SpriteSheet_resource.crs");
+    bicon_img.load(vfs, "StatusIcons\\BuildingIconSpriteSheetTexture_resource.crs");
+    bicon_sheet.load(vfs, "StatusIcons\\BuildingIconSpriteSheet_resource.crs");
+    cicon_img.load(vfs, "StatusIcons\\CitizenIconSpriteSheetTexture_resource.crs");
+    cicon_sheet.load(vfs, "StatusIcons\\CitizenIconSpriteSheet_resource.crs");
     font_img.load(vfs, "Font\\FontTexture_resource.crs");
     font.load(vfs, "Font\\Font_resource.crs");
     seasons.load(vfs, "Dialog\\StringTable_seasons.crs");
@@ -1034,16 +1153,59 @@ int main(int argc, char** argv) {
     reflect_img.load(vfs, "Terrain\\RiverReflectTexture_resource.crs");
     smoke_img.load(vfs, "ParticleSystems\\ChimneySmoke\\ChimneySmokeTexture_resource.crs");
 
+    dec_crop_img.load(vfs, "Terrain\\TiledDecals\\CropFieldTexture_resource.crs");
+    dec_orch_img.load(vfs, "Terrain\\TiledDecals\\OrchardTexture_resource.crs");
+    dec_past_img.load(vfs, "Terrain\\TiledDecals\\PastureTexture_resource.crs");
+    dec_yard_img.load(vfs, "Terrain\\TiledDecals\\StorageYardTexture_resource.crs");
+    dec_fp1_img.load(vfs, "Terrain\\TiledDecals\\BuildingFootprint1Texture_resource.crs");
+    dec_fp7_img.load(vfs, "Terrain\\TiledDecals\\BuildingFootprint7Texture_resource.crs");
+    dec_sel_img.load(vfs, "Terrain\\TiledDecals\\SelectAreaTexture_resource.crs");
+    dec_clr_img.load(vfs, "Terrain\\TiledDecals\\ClearAreaTexture_resource.crs");
+
     if (!music.load(vfs, "Audio\\Music\\Awesomer_music.crs", true)) {
         music.load(vfs, "Audio\\Music\\Menu_music.crs", true);
     }
     sfx_place.load(vfs, "Audio\\UI\\PlacementThunk_resource.crs");
     sfx_error.load(vfs, "Audio\\UI\\PlacementError_resource.crs");
     sfx_click.load(vfs, "Audio\\UI\\ButtonUp_resource.crs");
+    sfx_btn_down.load(vfs, "Audio\\UI\\ButtonDown_resource.crs");
+    sfx_move.load(vfs, "Audio\\UI\\PlacementMove_resource.crs");
+    sfx_drag_begin.load(vfs, "Audio\\UI\\BeginDrag_resource.crs");
+    sfx_drag_end.load(vfs, "Audio\\UI\\EndDrag_resource.crs");
+    sfx_alert.load(vfs, "Audio\\UI\\Alert_resource.crs");
+    sfx_warning.load(vfs, "Audio\\UI\\Warning_resource.crs");
+
     sfx_fire.load(vfs, "Audio\\Effects\\FireEffect_version0.crs");
     sfx_tornado.load(vfs, "Audio\\Effects\\TornadoEffect_version0.crs");
     sfx_treefall.load(vfs, "Audio\\Effects\\TreeFallEffect_version0.crs");
     sfx_rain.load(vfs, "Audio\\Effects\\RainEffect_version0.crs");
+    sfx_river.load(vfs, "Audio\\Effects\\RiverEffect_version0.crs");
+    sfx_wind.load(vfs, "Audio\\Effects\\WindEffect_version0.crs");
+    sfx_crowd.load(vfs, "Audio\\Effects\\CrowdEffect_version0.crs");
+
+    static const char* TOOL_BASES[6] = {
+        "Audio\\Tool\\AxeChopEffect", "Audio\\Tool\\HammerEffect", "Audio\\Tool\\PickAxeEffect",
+        "Audio\\Tool\\SawEffect", "Audio\\Tool\\HoeEffect", "Audio\\Tool\\AnvilEffect",
+    };
+    for (size_t t = 0; t < 6; ++t) {
+        for (int v = 0; v < 4; ++v) {
+            bani::asset::SoundBuffer sb;
+            if (sb.load(vfs, std::string(TOOL_BASES[t]) + "_version" + std::to_string(v) + ".crs")) {
+                sfx_tools[t].push_back(std::move(sb));
+            }
+        }
+    }
+    static const char* ANIMAL_BASES[3] = {
+        "Audio\\Animal\\Cow", "Audio\\Animal\\Sheep", "Audio\\Animal\\Chicken",
+    };
+    for (size_t a = 0; a < 3; ++a) {
+        for (int v = 0; v < 4; ++v) {
+            bani::asset::SoundBuffer sb;
+            if (sb.load(vfs, std::string(ANIMAL_BASES[a]) + "_version" + std::to_string(v) + ".crs")) {
+                sfx_animals[a].push_back(std::move(sb));
+            }
+        }
+    }
 
     bani::audio::AudioEngine audio;
     const bool audio_ok = audio.initialize();
@@ -1075,9 +1237,20 @@ int main(int argc, char** argv) {
         return 3;
     }
 
-    bani::video::GpuTexture tex_ui, tex_font, tex_grass, tex_dirt, tex_snow, tex_rock, tex_road, tex_water, tex_reflect, tex_smoke, tex_splat, tex_minimap;
+    bani::video::GpuTexture tex_ui, tex_font, tex_bicon, tex_cicon, tex_grass, tex_dirt, tex_snow, tex_rock, tex_road, tex_water, tex_reflect, tex_smoke, tex_splat, tex_minimap;
+    bani::video::GpuTexture tex_dec_crop, tex_dec_orch, tex_dec_past, tex_dec_yard, tex_dec_fp1, tex_dec_fp7, tex_dec_sel, tex_dec_clr;
     renderer.create_texture(ui_img, tex_ui);
     renderer.create_texture(font_img, tex_font);
+    renderer.create_texture(bicon_img, tex_bicon);
+    renderer.create_texture(cicon_img, tex_cicon);
+    renderer.create_texture(dec_crop_img, tex_dec_crop);
+    renderer.create_texture(dec_orch_img, tex_dec_orch);
+    renderer.create_texture(dec_past_img, tex_dec_past);
+    renderer.create_texture(dec_yard_img, tex_dec_yard);
+    renderer.create_texture(dec_fp1_img, tex_dec_fp1);
+    renderer.create_texture(dec_fp7_img, tex_dec_fp7);
+    renderer.create_texture(dec_sel_img, tex_dec_sel);
+    renderer.create_texture(dec_clr_img, tex_dec_clr);
     if (!renderer.create_texture(grass_img, tex_grass)) renderer.create_solid_texture(82, 118, 62, 255, tex_grass);
     if (!renderer.create_texture(dirt_img, tex_dirt)) renderer.create_solid_texture(118, 92, 68, 255, tex_dirt);
     if (!renderer.create_texture(snow_img, tex_snow)) renderer.create_solid_texture(225, 232, 240, 255, tex_snow);
@@ -1213,6 +1386,12 @@ int main(int argc, char** argv) {
     st.sfx_place = &sfx_place;
     st.sfx_error = &sfx_error;
     st.sfx_click = &sfx_click;
+    st.sfx_btn_down = &sfx_btn_down;
+    st.sfx_move = &sfx_move;
+    st.sfx_drag_begin = &sfx_drag_begin;
+    st.sfx_drag_end = &sfx_drag_end;
+    st.sfx_alert = &sfx_alert;
+    st.sfx_warning = &sfx_warning;
     st.sfx_fire = &sfx_fire;
     st.sfx_tornado = &sfx_tornado;
     st.sfx_treefall = &sfx_treefall;
@@ -1270,6 +1449,7 @@ int main(int argc, char** argv) {
         {"ToolProfession",   "[F2] Janela de Profissoes (20)",                     ToolbarAction::ToggleProfessions, 0},
         {"ToolMap",          "[G] Minimapa Clicavel",                              ToolbarAction::ToggleMinimap, 0},
         {"ToolEventLog",     "[L] Log de Eventos da Vila",                         ToolbarAction::ToggleEventLog, 0},
+        {"ToolPath",         "[U] Visualizar Rotas dos Cidadaos",                  ToolbarAction::TogglePaths, 0},
         {"ToolbarPause",     "[Espaco] Pausar / Retomar",                          ToolbarAction::TogglePause, 0},
         {"ToolbarPlay",      "Velocidade 1x",                                      ToolbarAction::SpeedNormal, 0},
         {"ToolbarFast",      "[+] Velocidade 2x / 5x / 10x",                       ToolbarAction::SpeedFast, 0},
@@ -1377,6 +1557,14 @@ int main(int argc, char** argv) {
             static_cast<float>(renderer.width()), static_cast<float>(renderer.height()),
             fov, eye, target, {0.0f, 0.0f, 1.0f});
         st.hover_hit = sim.terrain().raycast(eye, ray_dir);
+        if (st.build_mode && st.hover_hit.hit &&
+            (st.hover_hit.tx != st.last_hover_tx || st.hover_hit.ty != st.last_hover_ty)) {
+            st.last_hover_tx = st.hover_hit.tx;
+            st.last_hover_ty = st.hover_hit.ty;
+            if (st.audio && st.sfx_move && st.mouse_y >= 68 && st.mouse_y <= 642) {
+                st.audio->play_ui(*st.sfx_move, 0.28f);
+            }
+        }
 
         const float snow_amount = sim.is_winter() ? 1.0f : std::clamp((2.0f - sim.temperature_c()) / 6.0f, 0.0f, 0.7f);
         const bani::video::Color4 sky = sim.is_winter()
@@ -1451,6 +1639,67 @@ int main(int argc, char** argv) {
         t_tex.road  = &tex_road;
         t_tex.splat = &tex_splat;
         renderer.draw_terrain(gpu_terrain, t_tex);
+
+        // 2b. Tiled Terrain Decals (CropField, Orchard, Pasture, StorageYard, BuildingFootprint1/7, Select/Clear Area)
+        std::vector<bani::video::D3D11Renderer::WorldVertex> dec_crop_v, dec_orch_v, dec_past_v, dec_yard_v, dec_fp1_v, dec_fp7_v, dec_sel_v, dec_clr_v;
+        for (const auto& b : sim.buildings()) {
+            if (b.type == bani::game::BuildingType::DirtRoad ||
+                b.type == bani::game::BuildingType::StoneRoad ||
+                b.type == bani::game::BuildingType::WoodBridge) continue;
+            const auto& sp = sim.spec(b.type);
+            const int fw = (b.rotation % 2 == 0) ? sp.footprint_w : sp.footprint_h;
+            const int fh = (b.rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
+            if (b.type == bani::game::BuildingType::CropField) {
+                append_terrain_decal_grid(dec_crop_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.05f, 0.5f, {0.95f, 0.92f, 0.85f, 0.85f});
+            } else if (b.type == bani::game::BuildingType::Orchard) {
+                append_terrain_decal_grid(dec_orch_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.05f, 0.5f, {0.92f, 0.96f, 0.86f, 0.82f});
+            } else if (b.type == bani::game::BuildingType::Pasture) {
+                append_terrain_decal_grid(dec_past_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.05f, 0.5f, {0.92f, 0.95f, 0.88f, 0.78f});
+            } else if (b.type == bani::game::BuildingType::StorageYard) {
+                append_terrain_decal_grid(dec_yard_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.05f, 0.5f, {0.94f, 0.90f, 0.84f, 0.88f});
+            } else if (b.type == bani::game::BuildingType::StoneHouse ||
+                       b.type == bani::game::BuildingType::TownHall ||
+                       b.type == bani::game::BuildingType::Market ||
+                       b.type == bani::game::BuildingType::Quarry ||
+                       b.type == bani::game::BuildingType::Cemetery) {
+                append_terrain_decal_grid(dec_fp7_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.04f, 0.5f, {0.95f, 0.95f, 0.95f, 0.76f});
+            } else {
+                append_terrain_decal_grid(dec_fp1_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.04f, 0.5f, {0.95f, 0.92f, 0.86f, 0.72f});
+            }
+        }
+        if (st.build_mode && st.hover_hit.hit) {
+            const auto& sp = sim.spec(st.selected_build);
+            const int fw = (st.build_rot % 2 == 0) ? sp.footprint_w : sp.footprint_h;
+            const int fh = (st.build_rot % 2 == 0) ? sp.footprint_h : sp.footprint_w;
+            const int bx = st.hover_hit.tx - fw / 2;
+            const int by = st.hover_hit.ty - fh / 2;
+            const bool valid = (st.selected_build == bani::game::BuildingType::DirtRoad ||
+                                st.selected_build == bani::game::BuildingType::StoneRoad ||
+                                st.selected_build == bani::game::BuildingType::WoodBridge)
+                ? true : sim.can_place_building(st.selected_build, bx, by, st.build_rot);
+            const bani::video::Color4 scol = valid ? bani::video::Color4{0.40f, 0.98f, 0.45f, 0.68f}
+                                                   : bani::video::Color4{1.0f, 0.30f, 0.25f, 0.72f};
+            append_terrain_decal_grid(dec_sel_v, sim.terrain(), bx, by, std::max(1, fw), std::max(1, fh), 0.08f, 1.0f, scol);
+        }
+        if (st.lmb_area_drag && st.hover_hit.hit) {
+            const int x0 = std::min(st.drag_start_tx, st.hover_hit.tx);
+            const int y0 = std::min(st.drag_start_ty, st.hover_hit.ty);
+            const int dw = std::abs(st.hover_hit.tx - st.drag_start_tx) + 1;
+            const int dh = std::abs(st.hover_hit.ty - st.drag_start_ty) + 1;
+            if (st.harvest_mode) {
+                append_terrain_decal_grid(dec_clr_v, sim.terrain(), x0, y0, dw, dh, 0.09f, 1.0f, {1.0f, 0.85f, 0.25f, 0.68f});
+            } else {
+                append_terrain_decal_grid(dec_sel_v, sim.terrain(), x0, y0, dw, dh, 0.09f, 1.0f, {0.45f, 0.95f, 0.55f, 0.68f});
+            }
+        }
+        if (!dec_fp1_v.empty())  renderer.draw_world_tris(dec_fp1_v,  &tex_dec_fp1);
+        if (!dec_fp7_v.empty())  renderer.draw_world_tris(dec_fp7_v,  &tex_dec_fp7);
+        if (!dec_crop_v.empty()) renderer.draw_world_tris(dec_crop_v, &tex_dec_crop);
+        if (!dec_orch_v.empty()) renderer.draw_world_tris(dec_orch_v, &tex_dec_orch);
+        if (!dec_past_v.empty()) renderer.draw_world_tris(dec_past_v, &tex_dec_past);
+        if (!dec_yard_v.empty()) renderer.draw_world_tris(dec_yard_v, &tex_dec_yard);
+        if (!dec_sel_v.empty())  renderer.draw_world_tris(dec_sel_v,  &tex_dec_sel);
+        if (!dec_clr_v.empty())  renderer.draw_world_tris(dec_clr_v,  &tex_dec_clr);
 
         const float cull_r2 = 54.0f * 54.0f;
         for (const auto& n : sim.naturals()) {
@@ -1766,7 +2015,136 @@ int main(int argc, char** argv) {
         renderer.draw_particles_3d(smoke_particles, tex_smoke, false);
         renderer.draw_particles_3d(fire_particles, tex_smoke, true);
 
+        // 2c. 3D Influence Radius Rings (*_radius.crs) & Citizen Path Visualizer (UtilityPath / 'U')
+        std::vector<bani::video::D3D11Renderer::WorldVertex> overlay_3d_verts;
+        if (st.build_mode && st.hover_hit.hit) {
+            const float rad = bani::game::VillageSimulation::building_radius(st.selected_build);
+            if (rad > 0.5f) {
+                append_ground_ring(overlay_3d_verts, sim.terrain(),
+                                   static_cast<float>(st.hover_hit.tx) + 0.5f,
+                                   static_cast<float>(st.hover_hit.ty) + 0.5f,
+                                   rad, 0.35f, {0.98f, 0.88f, 0.25f, 0.82f});
+            }
+        }
+        if (st.inspected_building_id != 0) {
+            if (const auto* ib = sim.find_building_by_id(st.inspected_building_id)) {
+                const auto& isp = sim.spec(ib->type);
+                const int fw = (ib->rotation % 2 == 0) ? isp.footprint_w : isp.footprint_h;
+                const int fh = (ib->rotation % 2 == 0) ? isp.footprint_h : isp.footprint_w;
+                const float cx = static_cast<float>(ib->tx) + static_cast<float>(fw) * 0.5f;
+                const float cy = static_cast<float>(ib->ty) + static_cast<float>(fh) * 0.5f;
+                const float rad = bani::game::VillageSimulation::building_radius(ib->type);
+                if (rad > 0.5f) {
+                    append_ground_ring(overlay_3d_verts, sim.terrain(), cx, cy, rad, 0.32f, {0.35f, 0.92f, 0.98f, 0.78f});
+                }
+                // Show citizen routes connected to the inspected building!
+                for (const auto& c : sim.citizens()) {
+                    if (c.home_id == ib->id || c.target_id == ib->id) {
+                        append_ground_segment(overlay_3d_verts, sim.terrain(), cx, cy, c.pos.x, c.pos.y, 0.10f, 0.16f, {0.98f, 0.82f, 0.25f, 0.78f});
+                        if (c.path.size() >= 2 && c.path_index < c.path.size()) {
+                            for (size_t k = c.path_index; k + 1 < c.path.size(); ++k) {
+                                append_ground_segment(overlay_3d_verts, sim.terrain(),
+                                                      static_cast<float>(c.path[k].x) + 0.5f, static_cast<float>(c.path[k].y) + 0.5f,
+                                                      static_cast<float>(c.path[k + 1].x) + 0.5f, static_cast<float>(c.path[k + 1].y) + 0.5f,
+                                                      0.12f, 0.18f, {0.30f, 0.92f, 1.0f, 0.85f});
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (st.show_paths) {
+            for (const auto& c : sim.citizens()) {
+                if (c.path.size() >= 2 && c.path_index < c.path.size()) {
+                    for (size_t k = c.path_index; k + 1 < c.path.size(); ++k) {
+                        append_ground_segment(overlay_3d_verts, sim.terrain(),
+                                              static_cast<float>(c.path[k].x) + 0.5f, static_cast<float>(c.path[k].y) + 0.5f,
+                                              static_cast<float>(c.path[k + 1].x) + 0.5f, static_cast<float>(c.path[k + 1].y) + 0.5f,
+                                              0.11f, 0.17f, {0.28f, 0.94f, 0.86f, 0.78f});
+                    }
+                }
+                if (c.home_id != 0) {
+                    if (const auto* hb = sim.find_building_by_id(c.home_id)) {
+                        const auto& hsp = sim.spec(hb->type);
+                        const float hx = static_cast<float>(hb->tx) + static_cast<float>(hsp.footprint_w) * 0.5f;
+                        const float hy = static_cast<float>(hb->ty) + static_cast<float>(hsp.footprint_h) * 0.5f;
+                        append_ground_segment(overlay_3d_verts, sim.terrain(), hx, hy, c.pos.x, c.pos.y, 0.06f, 0.15f, {0.96f, 0.76f, 0.28f, 0.42f});
+                    }
+                }
+            }
+        }
+        if (!overlay_3d_verts.empty()) {
+            renderer.draw_world_tris(overlay_3d_verts, nullptr, false, true);
+        }
+
         renderer.begin_2d();
+
+        // 2d. 3D-Projected Floating Status Icons (BuildingIconSpriteSheet + CitizenIconSpriteSheet)
+        if (!st.show_menu) {
+            const float icon_bob = std::sin(snow_clock * 3.5f) * 3.5f;
+            const auto& lim = sim.limits();
+            const auto& rcur = sim.resources();
+            if (tex_bicon.valid()) {
+                for (const auto& b : sim.buildings()) {
+                    if (b.type == bani::game::BuildingType::DirtRoad ||
+                        b.type == bani::game::BuildingType::StoneRoad ||
+                        b.type == bani::game::BuildingType::WoodBridge) continue;
+                    const char* icon_name = nullptr;
+                    if (b.work_paused) {
+                        icon_name = b.complete ? "WorkDisabled" : "BuildPaused";
+                    } else if (b.complete) {
+                        const auto job = bani::game::VillageSimulation::building_job(b.type);
+                        if (job != bani::game::CitizenJob::Laborer && sim.profession_count(job) == 0) {
+                            icon_name = "WorkersUnavailable";
+                        } else if ((b.type == bani::game::BuildingType::WoodHouse || b.type == bani::game::BuildingType::StoneHouse ||
+                                    b.type == bani::game::BuildingType::Hostel) && sim.is_winter() && rcur.firewood <= 0) {
+                            icon_name = "BuildingNoFuel";
+                        } else if ((b.type == bani::game::BuildingType::WoodHouse || b.type == bani::game::BuildingType::StoneHouse) &&
+                                   rcur.food < 15) {
+                            icon_name = "BuildingNoFood";
+                        } else if ((b.type == bani::game::BuildingType::CutterYard && rcur.firewood >= lim.firewood) ||
+                                   (b.type == bani::game::BuildingType::Blacksmith && rcur.tools >= lim.tools) ||
+                                   (b.type == bani::game::BuildingType::Tailor && rcur.coats >= lim.coats) ||
+                                   (b.type == bani::game::BuildingType::Herbalist && rcur.herbs >= lim.herbs) ||
+                                   (b.type == bani::game::BuildingType::Tavern && rcur.ale >= lim.ale)) {
+                            icon_name = "LimitProduction";
+                        }
+                    }
+                    if (!icon_name) continue;
+                    const auto* isp_icon = bicon_sheet.find(icon_name);
+                    if (!isp_icon) continue;
+                    const auto& sp = sim.spec(b.type);
+                    const int fw = (b.rotation % 2 == 0) ? sp.footprint_w : sp.footprint_h;
+                    const int fh = (b.rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
+                    const float wx = static_cast<float>(b.tx) + static_cast<float>(fw) * 0.5f;
+                    const float wy = static_cast<float>(b.ty) + static_cast<float>(fh) * 0.5f;
+                    const float wz = sim.terrain().height_at_world(wx, wy) + 3.6f;
+                    float sx = 0.0f, sy = 0.0f;
+                    if (bani::math::Mat4::world_to_screen({wx, wy, wz}, vp, 1280.0f, 720.0f, sx, sy) &&
+                        sx > 16.0f && sx < 1264.0f && sy > 76.0f && sy < 620.0f) {
+                        renderer.draw_sprite_sized(tex_bicon, *isp_icon, sx - 14.0f, sy - 14.0f + icon_bob, 28.0f, 28.0f);
+                    }
+                }
+            }
+            if (tex_cicon.valid()) {
+                for (const auto& c : sim.citizens()) {
+                    const char* cicon = nullptr;
+                    if (c.is_sick) cicon = "CitizenDiseaseSmall";
+                    else if (sim.is_winter() && c.warmth < 0.45f) cicon = "CitizenColdSmall";
+                    else if (c.food_meter < 0.40f) cicon = "CitizenFoodSmall";
+                    else if (c.home_id == 0) cicon = "CitizenHomeSmall";
+                    else if (rcur.tools <= 0) cicon = "CitizenToolSmall";
+                    if (!cicon) continue;
+                    const auto* csp = cicon_sheet.find(cicon);
+                    if (!csp) continue;
+                    float sx = 0.0f, sy = 0.0f;
+                    if (bani::math::Mat4::world_to_screen({c.pos.x, c.pos.y, c.pos.z + 2.2f}, vp, 1280.0f, 720.0f, sx, sy) &&
+                        sx > 16.0f && sx < 1264.0f && sy > 76.0f && sy < 620.0f) {
+                        renderer.draw_sprite_sized(tex_cicon, *csp, sx - 10.0f, sy - 10.0f + icon_bob * 0.6f, 20.0f, 20.0f);
+                    }
+                }
+            }
+        }
 
         // Winter snowfall OR dynamic Spring/Autumn rainstorm overlay
         if (sim.is_winter()) {
@@ -1847,6 +2225,7 @@ int main(int argc, char** argv) {
             else if (btn.action == ToolbarAction::ToggleProfessions && st.show_professions) active = true;
             else if (btn.action == ToolbarAction::ToggleMinimap && st.show_minimap) active = true;
             else if (btn.action == ToolbarAction::ToggleEventLog && st.show_event_log) active = true;
+            else if (btn.action == ToolbarAction::TogglePaths && st.show_paths) active = true;
             else if (btn.action == ToolbarAction::ToggleMenu && st.show_menu) active = true;
             else if (btn.action == ToolbarAction::TogglePause && st.paused) active = true;
             else if (btn.action == ToolbarAction::SpeedNormal && !st.paused && st.sim_speed <= 1.1f) active = true;
@@ -1896,14 +2275,41 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Status banner or hovered icon tooltip
+        // Rich Hover Tooltip Card (ToolTipTitleDesc style) OR status banner
+        const ToolbarButton* tip_btn = nullptr;
+        float tip_anchor_y = 636.0f;
         if (st.open_category >= 0 && st.hovered_sub_idx >= 0 &&
             static_cast<size_t>(st.hovered_sub_idx) < st.category_menus[static_cast<size_t>(st.open_category)].size()) {
-            const auto& sb = st.category_menus[static_cast<size_t>(st.open_category)][static_cast<size_t>(st.hovered_sub_idx)];
-            renderer.draw_text(font, tex_font, sb.tooltip, 16.0f, 643.0f, 0.78f, {0.99f, 0.93f, 0.62f, 1.0f});
+            tip_btn = &st.category_menus[static_cast<size_t>(st.open_category)][static_cast<size_t>(st.hovered_sub_idx)];
+            tip_anchor_y = 582.0f;
         } else if (st.hovered_toolbar_idx >= 0 && static_cast<size_t>(st.hovered_toolbar_idx) < st.toolbar.size()) {
-            const auto& hbtn = st.toolbar[static_cast<size_t>(st.hovered_toolbar_idx)];
-            renderer.draw_text(font, tex_font, hbtn.tooltip, 16.0f, 643.0f, 0.78f, {0.99f, 0.93f, 0.62f, 1.0f});
+            tip_btn = &st.toolbar[static_cast<size_t>(st.hovered_toolbar_idx)];
+            tip_anchor_y = (st.open_category >= 0) ? 582.0f : 636.0f;
+        }
+        if (tip_btn) {
+            std::string title = tip_btn->tooltip;
+            std::string detail;
+            if (tip_btn->action == ToolbarAction::Build) {
+                const auto bt = static_cast<bani::game::BuildingType>(tip_btn->param);
+                const auto& sp = sim.spec(bt);
+                title = sp.name;
+                detail = "Custo: " + std::to_string(sp.cost_logs) + "L " +
+                         std::to_string(sp.cost_stone) + "S " + std::to_string(sp.cost_iron) + "I" +
+                         " | Pegada: " + std::to_string(sp.footprint_w) + "x" + std::to_string(sp.footprint_h);
+                const float r = bani::game::VillageSimulation::building_radius(bt);
+                if (r > 0.5f) detail += " | Raio: " + std::to_string(static_cast<int>(r));
+            }
+            const float card_w = detail.empty() ? 470.0f : 490.0f;
+            const float card_h = detail.empty() ? 38.0f : 62.0f;
+            const float card_x = std::clamp(tip_btn->x + tip_btn->w * 0.5f - card_w * 0.5f, 12.0f, 1268.0f - card_w);
+            const float card_y = tip_anchor_y - card_h;
+            renderer.draw_rect(card_x, card_y, card_w, card_h, {0.06f, 0.07f, 0.09f, 0.96f});
+            renderer.draw_rect(card_x, card_y, card_w, 2.0f, {0.64f, 0.54f, 0.28f, 0.95f});
+            renderer.draw_rect(card_x, card_y + card_h - 2.0f, card_w, 2.0f, {0.38f, 0.34f, 0.24f, 0.90f});
+            renderer.draw_text(font, tex_font, title, card_x + 12.0f, card_y + 7.0f, 0.80f, {0.99f, 0.92f, 0.62f, 1.0f});
+            if (!detail.empty()) {
+                renderer.draw_text(font, tex_font, detail, card_x + 12.0f, card_y + 33.0f, 0.72f, {0.84f, 0.92f, 0.88f, 1.0f});
+            }
         } else if (st.banner_timer > 0.0f) {
             st.banner_timer = std::max(0.0f, st.banner_timer - dt);
             renderer.draw_text(font, tex_font, st.status_banner, 16.0f, 643.0f, 0.78f, {0.96f, 0.90f, 0.64f, 1.0f});
@@ -2154,11 +2560,14 @@ int main(int argc, char** argv) {
 
     if (smoke_test) {
         st.show_professions = true;
-        st.show_menu = true;
+        st.show_paths = true;
+        st.show_menu = false;
+        st.hovered_toolbar_idx = 0;
         sim.tick(2.0f);
         render_frame(0.016f);
-        std::cout << "[OK] Playable Village v5 Smoke Test: "
+        std::cout << "[OK] Playable Village v6 Smoke Test: "
                   << applied_templates << " templates applied, "
+                  << bicon_sheet.sprites().size() << "+" << cicon_sheet.sprites().size() << " status icons, "
                   << citizen_anims.clips().size() << " citizen anim clips, "
                   << mod_mgr.mods().size() << " .pkm mods discovered (" << enabled_mods.size() << " enabled), "
                   << st.save_items.size() << " .sav files previewed, "
@@ -2169,9 +2578,47 @@ int main(int argc, char** argv) {
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&st));
     ShowWindow(hwnd, SW_SHOW);
 
-    if (audio_ok && !music.audio_data().empty()) {
-        audio.play_sound(music, true, 0.35f);
+    // Phase 3 Dynamic 16-Track Seasonal/Event Music Playlist + Spatial 3D Ambient Loops
+    static const char* WINTER_TRACKS[] = {
+        "Audio\\Music\\Snowfall_music.crs", "Audio\\Music\\IceStorm_music.crs", "Audio\\Music\\ShiveringPines_music.crs"
+    };
+    static const char* AUTUMN_TRACKS[] = {
+        "Audio\\Music\\Wheat_music.crs", "Audio\\Music\\Gatherers_music.crs", "Audio\\Music\\Tailor_music.crs"
+    };
+    static const char* SUMMER_TRACKS[] = {
+        "Audio\\Music\\Awesomer_music.crs", "Audio\\Music\\CalmWaters_music.crs", "Audio\\Music\\Mountain_music.crs",
+        "Audio\\Music\\Blacksmith_music.crs", "Audio\\Music\\Interlude_music.crs", "Audio\\Music\\Zoom_music.crs"
+    };
+    size_t playlist_cursor = 0;
+    auto pick_music_track = [&]() -> const char* {
+        if (st.show_menu) return "Audio\\Music\\Menu_music.crs";
+        if (sim.sick_count() > 0) return "Audio\\Music\\Outbreak_music.crs";
+        if (sim.trader_boat().docked) return "Audio\\Music\\Merchant_music.crs";
+        if (sim.is_winter()) return WINTER_TRACKS[playlist_cursor % 3];
+        if (sim.is_autumn()) return AUTUMN_TRACKS[playlist_cursor % 3];
+        return SUMMER_TRACKS[playlist_cursor % 6];
+    };
+
+    if (audio_ok) {
+        if (!music.audio_data().empty()) {
+            st.current_music_track = "Audio\\Music\\Awesomer_music.crs";
+            audio.play_tagged("music", music, bani::audio::AudioChannel::Music, false, 1.0f);
+        }
+        if (!sfx_river.audio_data().empty()) audio.play_tagged("ambient_river", sfx_river, bani::audio::AudioChannel::Ambient, true, 0.0f);
+        if (!sfx_wind.audio_data().empty())  audio.play_tagged("ambient_wind",  sfx_wind,  bani::audio::AudioChannel::Ambient, true, 0.0f);
+        if (!sfx_crowd.audio_data().empty()) audio.play_tagged("ambient_crowd", sfx_crowd, bani::audio::AudioChannel::Ambient, true, 0.0f);
+        if (!sfx_rain.audio_data().empty())  audio.play_tagged("ambient_rain",  sfx_rain,  bani::audio::AudioChannel::Ambient, true, 0.0f);
+        if (!sfx_fire.audio_data().empty())  audio.play_tagged("ambient_fire",  sfx_fire,  bani::audio::AudioChannel::Ambient, true, 0.0f);
+        if (!sfx_tornado.audio_data().empty()) audio.play_tagged("ambient_tornado", sfx_tornado, bani::audio::AudioChannel::Ambient, true, 0.0f);
     }
+
+    float sfx_work_timer = 0.0f;
+    float sfx_animal_timer = 0.0f;
+    int prev_fires = 0;
+    int prev_sick = 0;
+    int prev_nomads = 0;
+    bool prev_tornado = false;
+    uint32_t sfx_rng = 42u;
 
     auto last = std::chrono::steady_clock::now();
     MSG msg{};
@@ -2227,7 +2674,110 @@ int main(int argc, char** argv) {
         if (!st.paused) {
             sim.tick(dt * st.sim_speed);
         }
-        audio.update();
+
+        // Update Phase 3 Dynamic Audio (Playlist + Spatial Ambient + Positional Tool/Animal SFX + Alerts)
+        if (audio_ok) {
+            audio.update();
+            if (st.music_on && !audio.is_tagged_playing("music")) {
+                ++playlist_cursor;
+                const char* next_track = pick_music_track();
+                if (music.load(vfs, next_track, true)) {
+                    st.current_music_track = next_track;
+                    audio.play_tagged("music", music, bani::audio::AudioChannel::Music, false, 1.0f);
+                }
+            }
+
+            // Spatial Ambient Gains: River proximity, Wind altitude, Village Crowd density, Rain, Fire, Tornado
+            float min_water_d2 = 9999.0f;
+            const int ctx = static_cast<int>(st.cam_x);
+            const int cty = static_cast<int>(st.cam_y);
+            for (int dy = -16; dy <= 16; dy += 2) {
+                for (int dx = -16; dx <= 16; dx += 2) {
+                    if (sim.terrain().tile(ctx + dx, cty + dy) == bani::game::TileState::Water) {
+                        const float d2 = static_cast<float>(dx * dx + dy * dy);
+                        if (d2 < min_water_d2) min_water_d2 = d2;
+                    }
+                }
+            }
+            const float river_vol = std::clamp(1.0f - std::sqrt(min_water_d2) / 18.0f, 0.0f, 1.0f) * 0.65f;
+            const float wind_vol = std::clamp((st.cam_dist - 14.0f) / 42.0f, 0.08f, 0.65f);
+            int near_pop = 0;
+            for (const auto& c : sim.citizens()) {
+                const float dx = c.pos.x - st.cam_x;
+                const float dy = c.pos.y - st.cam_y;
+                if (dx * dx + dy * dy < 22.0f * 22.0f) ++near_pop;
+            }
+            const float crowd_vol = std::clamp(static_cast<float>(near_pop) / 30.0f, 0.0f, 0.45f);
+            const float rain_vol = sim.is_raining() ? (sim.rain_intensity() * 0.75f) : 0.0f;
+            const float fire_vol = (sim.burning_building_count() > 0) ? 0.70f : 0.0f;
+            float tornado_vol = 0.0f;
+            if (sim.tornado().active) {
+                const float dx = sim.tornado().x - st.cam_x;
+                const float dy = sim.tornado().y - st.cam_y;
+                tornado_vol = std::clamp(1.0f - std::sqrt(dx * dx + dy * dy) / 45.0f, 0.15f, 0.90f);
+            }
+            audio.set_tagged_volume("ambient_river", river_vol);
+            audio.set_tagged_volume("ambient_wind", wind_vol);
+            audio.set_tagged_volume("ambient_crowd", crowd_vol);
+            audio.set_tagged_volume("ambient_rain", rain_vol);
+            audio.set_tagged_volume("ambient_fire", fire_vol);
+            audio.set_tagged_volume("ambient_tornado", tornado_vol);
+
+            // Alert / Warning UI SFX on critical village events
+            if (sim.burning_building_count() > prev_fires || (sim.tornado().active && !prev_tornado)) {
+                audio.play_ui(sfx_alert, 0.75f);
+            } else if (sim.sick_count() > prev_sick || sim.pending_nomads() > prev_nomads) {
+                audio.play_ui(sfx_warning, 0.68f);
+            }
+            prev_fires = sim.burning_building_count();
+            prev_sick = sim.sick_count();
+            prev_nomads = sim.pending_nomads();
+            prev_tornado = sim.tornado().active;
+
+            // Positional 3D Tool SFX (Axe, Hammer, PickAxe, Saw, Hoe, Anvil) & Animal SFX (Cow, Sheep, Chicken)
+            if (!st.paused) {
+                sfx_work_timer += dt;
+                sfx_animal_timer += dt;
+                if (sfx_work_timer >= 0.85f) {
+                    sfx_work_timer = 0.0f;
+                    for (const auto& c : sim.citizens()) {
+                        if (c.task != bani::game::CitizenTask::Building &&
+                            c.task != bani::game::CitizenTask::Harvesting &&
+                            c.task != bani::game::CitizenTask::Working) continue;
+                        const float dx = c.pos.x - st.cam_x;
+                        const float dy = c.pos.y - st.cam_y;
+                        const float dist = std::sqrt(dx * dx + dy * dy);
+                        if (dist > 28.0f) continue;
+                        size_t tool_idx = 0; // AxeChop default
+                        if (c.task == bani::game::CitizenTask::Building) tool_idx = 1; // Hammer
+                        else if (c.job == bani::game::CitizenJob::Miner || c.job == bani::game::CitizenJob::Stonecutter) tool_idx = 2; // PickAxe
+                        else if (c.job == bani::game::CitizenJob::Woodcutter) tool_idx = 3; // Saw
+                        else if (c.job == bani::game::CitizenJob::Farmer) tool_idx = 4; // Hoe
+                        else if (c.job == bani::game::CitizenJob::Blacksmith) tool_idx = 5; // Anvil
+                        if (!sfx_tools[tool_idx].empty()) {
+                            sfx_rng = sfx_rng * 1664525u + 1013904223u;
+                            const auto& clip = sfx_tools[tool_idx][sfx_rng % sfx_tools[tool_idx].size()];
+                            audio.play_sfx_3d(clip, dist, 28.0f, 0.50f);
+                            break;
+                        }
+                    }
+                }
+                if (sfx_animal_timer >= 3.2f) {
+                    sfx_animal_timer = 0.0f;
+                    for (const auto& a : sim.livestock()) {
+                        const float dx = a.pos.x - st.cam_x;
+                        const float dy = a.pos.y - st.cam_y;
+                        const float dist = std::sqrt(dx * dx + dy * dy);
+                        if (dist < 26.0f && a.species < 3 && !sfx_animals[a.species].empty()) {
+                            sfx_rng = sfx_rng * 1664525u + 1013904223u;
+                            const auto& clip = sfx_animals[a.species][sfx_rng % sfx_animals[a.species].size()];
+                            audio.play_sfx_3d(clip, dist, 26.0f, 0.48f);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         render_frame(dt);
     }
 

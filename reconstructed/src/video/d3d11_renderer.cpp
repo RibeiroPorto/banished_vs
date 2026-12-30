@@ -1684,6 +1684,77 @@ void D3D11Renderer::draw_particles_3d(const std::vector<Particle3D>& particles,
     impl_->ctx->PSSetShader(impl_->ps3d, nullptr, 0);
 }
 
+void D3D11Renderer::draw_world_tris(const std::vector<WorldVertex>& verts,
+                                    const GpuTexture* tex,
+                                    bool additive,
+                                    bool depth_test) {
+    if (!is_initialized() || verts.size() < 3 || !impl_->vb_particles) return;
+
+    FrameCB3D cb{};
+    cb.world = math::Mat4::identity();
+    cb.view_proj = math::Mat4::transpose(impl_->cur_view_proj);
+    cb.fog_color = {impl_->cur_fog_color.r, impl_->cur_fog_color.g, impl_->cur_fog_color.b, impl_->cur_fog_color.a};
+    cb.env_params = {
+        impl_->cur_time,
+        impl_->cur_snow_amount,
+        impl_->cur_fog_start,
+        1.0f / std::max(1.0f, impl_->cur_fog_end - impl_->cur_fog_start),
+    };
+    D3D11_MAPPED_SUBRESOURCE cm{};
+    if (SUCCEEDED(impl_->ctx->Map(impl_->cb3d, 0, D3D11_MAP_WRITE_DISCARD, 0, &cm))) {
+        std::memcpy(cm.pData, &cb, sizeof(cb));
+        impl_->ctx->Unmap(impl_->cb3d, 0);
+    }
+
+    const float bf[4] = {0, 0, 0, 0};
+    impl_->ctx->RSSetState(impl_->raster_nocull);
+    impl_->ctx->OMSetDepthStencilState(depth_test ? impl_->depth_readonly : impl_->depth_off, 0);
+    impl_->ctx->OMSetBlendState(additive ? impl_->blend_additive : impl_->blend_alpha, bf, 0xFFFFFFFFu);
+    impl_->ctx->IASetInputLayout(impl_->layout_particle);
+    impl_->ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    impl_->ctx->VSSetShader(impl_->vs_particle, nullptr, 0);
+    impl_->ctx->PSSetShader(impl_->ps_particle, nullptr, 0);
+    impl_->ctx->VSSetConstantBuffers(0, 1, &impl_->cb3d);
+    impl_->ctx->PSSetConstantBuffers(0, 1, &impl_->cb3d);
+    ID3D11SamplerState* smp = (tex && tex->valid()) ? impl_->smp_wrap : impl_->smp_clamp;
+    impl_->ctx->PSSetSamplers(0, 1, &smp);
+
+    ID3D11ShaderResourceView* srv = reinterpret_cast<ID3D11ShaderResourceView*>(
+        (tex && tex->valid()) ? tex->native_srv : impl_->white_fallback.native_srv);
+    impl_->ctx->PSSetShaderResources(0, 1, &srv);
+
+    constexpr size_t MAX_VERTS_PER_BATCH = MAX_PARTICLE_BATCH * 6;
+    std::vector<VertexParticle3D> batch;
+    batch.reserve(std::min(verts.size(), MAX_VERTS_PER_BATCH));
+
+    const size_t total_tris_verts = (verts.size() / 3) * 3;
+    for (size_t base = 0; base < total_tris_verts; base += MAX_VERTS_PER_BATCH) {
+        const size_t cnt = std::min(MAX_VERTS_PER_BATCH, total_tris_verts - base);
+        batch.clear();
+        for (size_t k = 0; k < cnt; ++k) {
+            const auto& v = verts[base + k];
+            batch.push_back({v.pos.x, v.pos.y, v.pos.z, v.u, v.v, v.color.r, v.color.g, v.color.b, v.color.a});
+        }
+        D3D11_MAPPED_SUBRESOURCE vm{};
+        if (SUCCEEDED(impl_->ctx->Map(impl_->vb_particles, 0, D3D11_MAP_WRITE_DISCARD, 0, &vm))) {
+            std::memcpy(vm.pData, batch.data(), batch.size() * sizeof(VertexParticle3D));
+            impl_->ctx->Unmap(impl_->vb_particles, 0);
+        }
+        const UINT stride = sizeof(VertexParticle3D);
+        const UINT offset = 0;
+        impl_->ctx->IASetVertexBuffers(0, 1, &impl_->vb_particles, &stride, &offset);
+        impl_->ctx->Draw(static_cast<UINT>(batch.size()), 0);
+    }
+
+    // Restore standard opaque 3D pipeline state
+    impl_->ctx->RSSetState(impl_->raster_3d);
+    impl_->ctx->IASetInputLayout(impl_->layout3d);
+    impl_->ctx->OMSetDepthStencilState(impl_->depth_on, 0);
+    impl_->ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+    impl_->ctx->VSSetShader(impl_->vs3d, nullptr, 0);
+    impl_->ctx->PSSetShader(impl_->ps3d, nullptr, 0);
+}
+
 void D3D11Renderer::begin_2d() {
     if (!is_initialized()) return;
     impl_->ctx->RSSetState(impl_->raster_nocull);
@@ -1750,6 +1821,13 @@ void D3D11Renderer::draw_sprite(const GpuTexture& sheet_tex,
               static_cast<float>(sprite.width) * scale,
               static_cast<float>(sprite.height) * scale,
               sprite.u0, sprite.v0, sprite.u1, sprite.v1, tint);
+}
+
+void D3D11Renderer::draw_sprite_sized(const GpuTexture& sheet_tex,
+                                      const asset::SpriteRect& sprite,
+                                      float x, float y, float w, float h,
+                                      const Color4& tint) {
+    draw_quad(sheet_tex, x, y, w, h, sprite.u0, sprite.v0, sprite.u1, sprite.v1, tint);
 }
 
 void D3D11Renderer::draw_text(const asset::Font& font,

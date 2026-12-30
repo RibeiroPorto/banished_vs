@@ -257,6 +257,8 @@ public:
 
     const BuildingSpec& spec(BuildingType type) const;
     static const BuildingSpec& get_spec(BuildingType type);
+    static float building_radius(BuildingType type);
+    static CitizenJob building_job(BuildingType type);
 
     // Dynamically loads building costs/footprints/capacities and citizen aging from Template\*.crs (respecting .pkm mods!).
     int apply_templates(const io::VirtualFS& vfs);

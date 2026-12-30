@@ -34,6 +34,7 @@ Os controles abaixo replicam os mapeamentos oficiais de `Dialog\StringTable_game
 | **`K`** | Abrir / Fechar **Janela de Comércio** (`TradingPost` + barco mercador) |
 | **`G`** | Abrir / Fechar **Minimapa 2D Clicável** no canto superior direito |
 | **`L`** | Abrir / Fechar **Histórico de Eventos** (`Event Log`) |
+| **`U`** | Ativar / Desativar **Visualizador de Rotas dos Cidadãos** (`UtilityPath`) |
 | **`N`** | Abrir / Fechar **Diálogo de Novo Jogo** (Seed, *Valleys*/*Mountains*, Clima, Dificuldade) |
 | **`F10` / `F11`** (ou `F5` / `F9`) | Salvar / Carregar rapidamente em `.sav` v2 |
 | **`M`** | Alternar música de fundo |
@@ -43,7 +44,8 @@ Os controles abaixo replicam os mapeamentos oficiais de `Dialog\StringTable_game
 
 ## Interface Clássica Expandida
 
-- **Dock de 7 Categorias**: barra inferior expansível no estilo oficial do *Banished* agrupando todas as **30 construções** em `Housing` (`WoodHouse`, `StoneHouse`, `Hostel`), `Transport` (`DirtRoad`, `StoneRoad`, `WoodBridge`, `TradingPost`), `Storage` (`StorageBarn`, `StorageYard`, `Market`), `Services` (`Well`, `SchoolHouse`, `Hospital`, `TownHall`, `Chapel`, `Cemetery`), `Food` (`CropField`, `Orchard`, `Pasture`, `FishermansDock`, `HunterLodge`, `GathererShelter`), `Resources` (`CutterYard`, `ForesterLodge`, `Herbalist`, `Blacksmith`, `Tailor`, `Tavern`, `IronMine`, `Quarry`) e `Remove` (limpeza), além de 8 botões utilitários (`Profissões`, `Minimapa`, `Eventos`, `Comércio`, `Novo Jogo`, `Pausa`, `Velocidade`, `Menu`).
+- **Dock de 7 Categorias & Tooltips Ricos**: barra inferior expansível no estilo oficial do *Banished* agrupando todas as **30 construções** em `Housing`, `Transport`, `Storage`, `Services`, `Food`, `Resources` e `Remove`, além de botões utilitários (`Profissões`, `Minimapa`, `Eventos`, `Rotas [U]`, `Pausa`, `Velocidade`, `Câmera`, `Menu`). Passar o mouse exibe um cartão *Tooltip* com nome, custo de materiais, pegada e raio de influência.
+- **Ícones Flutuantes de Status 3D & Feedback Visual**: ícones oficiais (`StatusIcons`) flutuam sobre edifícios (sem trabalhadores, pausado, limite atingido, sem lenha/comida) e cidadãos (doente, com frio, com fome, sem casa, sem ferramenta); círculos 3D mostram o raio de influência de `Forester`, `Gatherer`, `Hunter`, `Herbalist`, `Market`, `Chapel`, `Well` e `TownHall`; `TiledDecals` reais revestem o chão sob plantações, pomares, pastos, estoques, fundações e áreas de arraste.
 - **Inspetor Flutuante de Edifícios**: clique com `LMB` em qualquer construção no mapa para ver progresso/status e executar ações diretas: **Pausar/Retomar Produção**, **Alternar Variante**, **Aceitar/Recusar Nômades** (na `TownHall`), **Abrir Comércio** (no `TradingPost`) ou **Demolir** (recuperando 50% dos materiais).
 - **Minimapa 2D Interativo (`G`)**: renderizado dinamicamente na GPU com terreno, rio, estradas, pontes, edifícios e cidadãos; clique em qualquer ponto para mover a câmera instantaneamente.
 

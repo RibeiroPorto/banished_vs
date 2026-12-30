@@ -205,6 +205,45 @@ int VillageSimulation::apply_templates(const io::VirtualFS& vfs) {
     return loaded;
 }
 
+float VillageSimulation::building_radius(BuildingType type) {
+    switch (type) {
+        case BuildingType::ForesterLodge:   return 14.0f;
+        case BuildingType::GathererShelter: return 14.0f;
+        case BuildingType::HunterLodge:     return 14.0f;
+        case BuildingType::Herbalist:       return 14.0f;
+        case BuildingType::Market:          return 18.0f;
+        case BuildingType::Chapel:          return 16.0f;
+        case BuildingType::Well:            return 12.0f;
+        case BuildingType::TownHall:        return 20.0f;
+        default:                            return 0.0f;
+    }
+}
+
+CitizenJob VillageSimulation::building_job(BuildingType type) {
+    switch (type) {
+        case BuildingType::CutterYard:      return CitizenJob::Woodcutter;
+        case BuildingType::GathererShelter: return CitizenJob::Gatherer;
+        case BuildingType::ForesterLodge:   return CitizenJob::Forester;
+        case BuildingType::Blacksmith:      return CitizenJob::Blacksmith;
+        case BuildingType::FishermansDock:  return CitizenJob::Fisherman;
+        case BuildingType::Tailor:          return CitizenJob::Tailor;
+        case BuildingType::CropField:
+        case BuildingType::Orchard:         return CitizenJob::Farmer;
+        case BuildingType::Chapel:          return CitizenJob::Cleric;
+        case BuildingType::SchoolHouse:     return CitizenJob::Teacher;
+        case BuildingType::Herbalist:       return CitizenJob::Herbalist;
+        case BuildingType::Hospital:        return CitizenJob::Physician;
+        case BuildingType::Pasture:         return CitizenJob::Herdsman;
+        case BuildingType::TradingPost:     return CitizenJob::Trader;
+        case BuildingType::HunterLodge:     return CitizenJob::Hunter;
+        case BuildingType::Tavern:          return CitizenJob::Brewer;
+        case BuildingType::IronMine:        return CitizenJob::Miner;
+        case BuildingType::Quarry:          return CitizenJob::Stonecutter;
+        case BuildingType::Market:          return CitizenJob::Vendor;
+        default:                            return CitizenJob::Laborer;
+    }
+}
+
 uint32_t VillageSimulation::next_rand() {
     rng_state_ = rng_state_ * 1664525u + 1013904223u;
     return rng_state_;

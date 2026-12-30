@@ -174,6 +174,19 @@ public:
                            const GpuTexture& tex,
                            bool additive = false);
 
+    struct WorldVertex {
+        math::Vec3 pos;
+        float u = 0.0f;
+        float v = 0.0f;
+        Color4 color = {1.0f, 1.0f, 1.0f, 1.0f};
+    };
+
+    // Draws arbitrary alpha-blended 3D triangles in world space (tiled terrain decals, radius rings, path ribbons).
+    void draw_world_tris(const std::vector<WorldVertex>& verts,
+                         const GpuTexture* tex = nullptr,
+                         bool additive = false,
+                         bool depth_test = true);
+
     // Activates the 2D alpha-blended UI/HUD overlay pipeline (depth test OFF).
     void begin_2d();
 
@@ -187,6 +200,10 @@ public:
                      const asset::SpriteRect& sprite,
                      float x, float y, float scale = 1.0f,
                      const Color4& tint = {1.0f, 1.0f, 1.0f, 1.0f});
+    void draw_sprite_sized(const GpuTexture& sheet_tex,
+                           const asset::SpriteRect& sprite,
+                           float x, float y, float w, float h,
+                           const Color4& tint = {1.0f, 1.0f, 1.0f, 1.0f});
     void draw_text(const asset::Font& font,
                    const GpuTexture& font_tex,
                    const std::string& text,

@@ -205,6 +205,24 @@ struct Mat4 {
 
         return (fwd + right * (ndc_x * aspect * tan_half) + cam_up * (ndc_y * tan_half)).normalized();
     }
+
+    // Projects a 3D world position to 2D screen pixels using a row-vector view_proj matrix.
+    static bool world_to_screen(const Vec3& p, const Mat4& vp, float screen_w, float screen_h,
+                                float& out_x, float& out_y) {
+        const float cx = p.x * vp.m[0][0] + p.y * vp.m[1][0] + p.z * vp.m[2][0] + vp.m[3][0];
+        const float cy = p.x * vp.m[0][1] + p.y * vp.m[1][1] + p.z * vp.m[2][1] + vp.m[3][1];
+        const float cz = p.x * vp.m[0][2] + p.y * vp.m[1][2] + p.z * vp.m[2][2] + vp.m[3][2];
+        const float cw = p.x * vp.m[0][3] + p.y * vp.m[1][3] + p.z * vp.m[2][3] + vp.m[3][3];
+        if (cw <= 0.05f) return false;
+        const float inv_w = 1.0f / cw;
+        const float ndc_x = cx * inv_w;
+        const float ndc_y = cy * inv_w;
+        const float ndc_z = cz * inv_w;
+        if (ndc_z < 0.0f || ndc_z > 1.0f) return false;
+        out_x = (ndc_x * 0.5f + 0.5f) * screen_w;
+        out_y = (0.5f - ndc_y * 0.5f) * screen_h;
+        return true;
+    }
 };
 
 } // namespace bani::math
