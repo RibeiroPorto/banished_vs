@@ -47,7 +47,8 @@ enum class BuildingType : uint8_t {
     StorageYard = 27,
     StoneRoad = 28,
     WoodBridge = 29,
-    Count = 30,
+    StorageCart = 30,
+    Count = 31,
 };
 
 struct BuildingSpec {
@@ -74,8 +75,17 @@ struct Resources {
     int coal = 0;
     int firewood = 60;
     int food = 600;
+    int food_protein = 150;
+    int food_grain = 150;
+    int food_vegetable = 150;
+    int food_fruit = 150;
     int tools = 25;
+    int iron_tools = 25;
+    int steel_tools = 0;
     int coats = 25;
+    int leather_coats = 15;
+    int wool_coats = 10;
+    int warm_coats = 0;
     int herbs = 10;
     int wool = 10;
     int leather = 10;
@@ -110,6 +120,13 @@ enum class NaturalKind : uint8_t {
     AppleTree = 1,
     StoneRock = 2,
     IronOre = 3,
+    BirchTree = 4,
+    PineTree = 5,
+    Blueberry = 6,
+    WildHerb = 7,
+    Mushroom = 8,
+    Onion = 9,
+    Root = 10,
 };
 
 struct NaturalObject {
@@ -120,6 +137,7 @@ struct NaturalObject {
     float yaw = 0.0f;
     float scale = 1.0f;
     int yield_amount = 4;
+    uint8_t variant = 0; // Birch01..04 / Pine01..04
     bool marked_for_harvest = false;
     bool alive = true;
 };
@@ -130,6 +148,8 @@ struct Building {
     int tx = 0;
     int ty = 0;
     int rotation = 0;
+    int width = 0;  // Non-zero for drag-resized CropField/Orchard/Pasture/Cemetery/StorageYard
+    int height = 0;
     uint8_t variant = 0;
     float build_progress = 0.0f;
     bool complete = false;
@@ -139,6 +159,7 @@ struct Building {
     float fire_damage = 0.0f; // 0..100; extinguished by Well/villagers
     bool work_paused = false;
     int graves_used = 0;      // Used by Cemetery
+    int remaining_yield = 0;  // Finite deposit for IronMine (400) / Quarry (300); -1 = unlimited
 };
 
 struct TraderBoatState {
@@ -259,6 +280,11 @@ public:
     static const BuildingSpec& get_spec(BuildingType type);
     static float building_radius(BuildingType type);
     static CitizenJob building_job(BuildingType type);
+    static bool is_resizable(BuildingType type);
+    static const char* crop_name(uint8_t variant);
+    static const char* orchard_name(uint8_t variant);
+    int building_width(const Building& b) const;
+    int building_height(const Building& b) const;
 
     // Dynamically loads building costs/footprints/capacities and citizen aging from Template\*.crs (respecting .pkm mods!).
     int apply_templates(const io::VirtualFS& vfs);
@@ -272,13 +298,21 @@ public:
     bool can_afford(BuildingType type) const;
     bool can_place_building(BuildingType type, int tx, int ty, int rotation) const;
     uint32_t place_building(BuildingType type, int tx, int ty, int rotation, uint8_t variant = 0);
+    bool can_place_rect_building(BuildingType type, int tx, int ty, int w, int h) const;
+    uint32_t place_rect_building(BuildingType type, int tx, int ty, int w, int h, uint8_t variant = 0);
     int place_road_line(int x0, int y0, int x1, int y1, bool stone_road = false);
     int place_bridge_line(int x0, int y0, int x1, int y1);
     bool demolish_building(uint32_t building_id);
+    bool upgrade_building(uint32_t building_id); // Upgrades WoodHouse -> StoneHouse in place
     bool toggle_building_pause(uint32_t building_id);
     bool cycle_building_variant(uint32_t building_id);
     int mark_harvest_area(int cx, int cy, int radius);
     int mark_harvest_rect(int x0, int y0, int x1, int y1);
+
+    // Diet, Tool/Coat Tiers & Finite/Unlimited Mines
+    int diet_variety_count() const;
+    void set_unlimited_mines(bool unlimited) { unlimited_mines_ = unlimited; }
+    bool unlimited_mines() const { return unlimited_mines_; }
 
     // TownHall Nomads, Resource Limits & Event Log
     int pending_nomads() const { return pending_nomads_; }
@@ -359,7 +393,11 @@ private:
     bool deserialize_state(const std::vector<uint8_t>& in);
 
     void populate_forest_and_ore(uint32_t seed);
-    void spawn_starting_village();
+    void spawn_starting_village(int difficulty);
+    void add_food(int group, int amount);
+    void consume_food(int amount);
+    void add_tools(bool steel, int amount);
+    void add_coats(int tier, int amount);
     void update_citizen(Citizen& c, float dt);
     void update_wildlife(Wildlife& w, float dt);
     void update_livestock(Livestock& a, float dt);
@@ -385,6 +423,7 @@ private:
     TraderBoatState trader_boat_;
     TornadoState tornado_;
     bool disasters_enabled_ = true;
+    bool unlimited_mines_ = false;
     int climate_mode_ = 1; // 0=Mild, 1=Fair, 2=Harsh
     int pending_nomads_ = 0;
     float rain_intensity_ = 0.0f;

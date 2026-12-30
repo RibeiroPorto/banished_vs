@@ -41,7 +41,8 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
 - **Áudio XAudio2 Completo**: mistura por canais (`Master`, `Music`, `Sfx`, `Ambient`), **playlist dinâmica com todas as 16 músicas sazonais/de evento** (`Audio\Music\*`), **9 SFX de UI** (`Audio\UI\*`), **24 SFX posicionais 3D de ferramentas** (`AxeChop`, `Hammer`, `PickAxe`, `Saw`, `Hoe`, `Anvil` × 4 variações), **12 SFX posicionais 3D de animais** (`Cow`, `Sheep`, `Chicken` × 4 variações) e **6 loops ambientais espaciais 3D** (`River`, `Wind`, `Crowd`, `Rain`, `Fire`, `Tornado`).
 
 ### 3. Simulação Jogável & Interface (`bani_game_core` + `bani_game`)
-- **30 Tipos de Construção e Infraestrutura (Catálogo Completo do Banished)** com obras em 3 estágios (`Build01 → Build02 → Complete`), variantes visuais (`WoodHouse1/2/3`, `StoneHouse1/2/3`, Trigo/Milho, Vacas/Ovelhas/Galinhas), **Pontes de Madeira (`WoodBridge`)** cruzando rios no A*, **Estradas de Pedra (`StoneRoad`)** mais rápidas e **Pátio de Estoque (`StorageYard`)** com pilhas 3D de recursos (`StonePile2`, `IronPile2`, `CoalPile2`, `FirewoodPile2`).
+- **31 Tipos de Construção e Infraestrutura (Catálogo Completo + `StorageCart`)** com obras em 3 estágios (`Build01 → Build02 → Complete`), **Drag-to-Resize livre** para `CropField` (4×4..15×15), `Orchard` (4×4..15×15), `Pasture` (4×4..20×20), `Cemetery` (4×4..20×20) e `StorageYard` (2×2..10×10), **cercas/portões 3D** em pastos e cemitérios, **lápides individuais (`TombstoneMesh_grave01..04`)**, **upgrade no lote `WoodHouse → StoneHouse`**, **Pontes de Madeira (`WoodBridge`)** cruzando rios no A*, **Estradas de Pedra (`StoneRoad`)**, **`StorageCart`** inicial por dificuldade (*Easy*/*Medium*/*Hard*) e **Pátio de Estoque (`StorageYard`)** com pilhas 3D de recursos.
+- **Biodiversidade & Economia em Tiers**: **todas as 8 lavouras 3D** (`Wheat`, `Corn`, `Bean`, `Cabbage`, `Pepper`, `Potato`, `Pumpkin`, `Squash`), **todos os 8 pomares 3D** (`Apple`, `Cherry`, `Chestnut`, `Peach`, `Pear`, `Pecan`, `Plum`, `Walnut`), **5 coletáveis da floresta** (`Blueberry`, `Herb`, `Mushroom`, `Onion`, `Root`), florestas mistas (`Oak`, `Birch01..04`, `Pine01..04`), **dieta balanceada em 4 grupos** (*Protein*, *Grain*, *Vegetable*, *Fruit*), ferramentas **`IronTool` vs `SteelTool` (2× durabilidade)**, **3 tiers de casaco** (`Leather`, `Wool`, `WarmCoat`), e **minas/pedreiras finitas** (`400`/`300`) com suporte ao mod `unlimited.pkm`.
 - **20 Profissões Atribuíveis (`F2` em 2 colunas)** com ícones originais da `SpriteSheet`, pathfinding A* com bônus em estradas de terra/pedra e pontes, e ciclos sazonais completos (12 meses/estações).
 - **Sistemas Completos**: famílias, nascimentos, envelhecimento/mortalidade e sepultamento no `Cemetery`; **Nômades na Prefeitura (`TownHall`)**; demolição com reembolso de 50% e pausa individual de produção; limites de estoque (`ResourceLimits`) e economia completa (`Coal`, `Leather`, `Ale`, `Tavern`, `Market`, `HunterLodge`, `IronMine`, `Quarry`, `Orchard`, `Hostel`); educação (`SchoolHouse`, +50% produtividade); saúde/doenças (`Herbalist` + `Hospital`); comércio fluvial (`TradingPost` + barco 3D + janela `K`); desastres (`Fire` + `Well` + `Tornado` 3D); e animações específicas por tarefa (`Work`, `Chop`, `Build`, `Walk`).
 - **Interface Clássica Expandida**: **Dock expansível em 7 categorias** (`Housing`, `Transport`, `Storage`, `Services`, `Food`, `Resources`, `Remove`) + 8 botões utilitários, **Inspetor Flutuante de Edifícios** (Pausar/Retomar, Variante/Nômades/Comércio, Demolir), **Minimapa 2D Clicável (`G`)** na GPU, **Histórico de Eventos (`L`)**, **Diálogo de Novo Jogo (`N`)** com Seed/Terreno (*Valleys*/*Mountains*)/Clima/Dificuldade, e **Menu Principal (`Esc`)** com mods `.pkm` e navegador `.sav` com miniaturas `172×128`.
@@ -76,7 +77,7 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
     │   ├── audio/             # AudioEngine (XAudio2 xWMA)
     │   ├── game/              # Terrain, Pathfinder (A*), VillageSimulation
     │   └── app/               # banished_game.cpp (jogo jogável) e banished_preview.cpp (galeria 3D)
-    └── tests/                 # 8 suítes de testes automatizados (test_milestone1..8.cpp)
+    └── tests/                 # 9 suítes de testes automatizados (test_milestone1..9.cpp)
 ```
 
 ---
@@ -107,7 +108,7 @@ cmake --build reconstructed/build
 
 ## Suítes de Testes Automatizados
 
-O projeto possui **8 suítes de verificação** (`bani_tests` até `bani_tests8`) mais *smoke tests* GPU *headless*:
+O projeto possui **9 suítes de verificação** (`bani_tests` até `bani_tests9`) mais *smoke tests* GPU *headless*:
 - **Milestone 1 (`bani_tests`)**: `.pkg`, LZF, `StringTable`, xWMA/música, `ImageBuffer`, 216 `.crs`.
 - **Milestone 2 (`bani_tests2`)**: `SpriteSheet`, `Font`, D3D11 2D + XAudio2.
 - **Milestone 3 (`bani_tests3`)**: **251/251 malhas 3D**, UV/AO, `OakTree` billboard, `RoofSnow`, Shadow Map PCF, `RiverReflectTexture` cubemap, partículas 3D.
@@ -116,6 +117,7 @@ O projeto possui **8 suítes de verificação** (`bani_tests` até `bani_tests8`
 - **Milestone 6 (`bani_tests6`)**: `SchoolHouse`, `Herbalist`, `Hospital`, `Pasture` (`Cow`/`Sheep`), doenças, `TradingPost` + `BoatMesh` + escambo, `Fire` + `Well`, `Tornado` 3D.
 - **Milestone 7 (`bani_tests7`)**: todos os 15 novos modelos 3D (`StoneHouse`, `Hostel`, `Market`, `TownHall`, `HunterLodge`, `Tavern`, `IronMine`, `Quarry`, `Cemetery`, `Orchard`, `WoodBridge` e 4 `ResourcePiles`), 4 SFX ambientais, ponte de madeira cruzando o rio no A*, `StoneRoad`, pausa/demolição, Nômades, `EventLog` e Minimapa GPU `96×96`.
 - **Milestone 8 (`bani_tests8`)**: áudio completo da Fase 3 (16 músicas, 9 SFX de UI, 24 SFX de ferramentas, 12 SFX de animais, 3 loops ambientais espaciais no XAudio2), `StatusIcons` (`16+12` sprites), 8 `TiledDecals`, projeção `world_to_screen` e renderização GPU `draw_world_tris`.
+- **Milestone 9 (`bani_tests9`)**: 40 novas malhas 3D da Fase 4 (8 lavouras, 8 pomares, 5 coletáveis, `Birch01..04`, `Pine01..04`, 6 cercas/portões, 4 lápides, `StorageCart`) + `TreeAnims`, início Hard com `StorageCart`, *drag-to-resize* (`9×7` lavoura, `8×6` pomar, `3×3` estoque), upgrade `WoodHouse→StoneHouse`, dieta `4/4` e minas finitas/ilimitadas.
 
 ---
 

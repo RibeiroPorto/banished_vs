@@ -680,6 +680,15 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
                 else st.sim->trigger_nomads(5);
             } else if (b->type == bani::game::BuildingType::TradingPost) {
                 st.show_trade = true;
+            } else if (b->type == bani::game::BuildingType::WoodHouse && b->complete) {
+                if (st.sim->upgrade_building(st.inspected_building_id)) {
+                    if (st.audio && st.sfx_place) st.audio->play_ui(*st.sfx_place, 0.75f);
+                    set_banner(st, "Upgrade iniciado: Wood House -> Stone House!");
+                } else {
+                    if (st.audio && st.sfx_error) st.audio->play_ui(*st.sfx_error, 0.65f);
+                    set_banner(st, "Recursos insuficientes para Upgrade para Stone House!");
+                }
+                return true;
             } else {
                 st.sim->cycle_building_variant(st.inspected_building_id);
             }
@@ -840,7 +849,9 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         (st->selected_build == bani::game::BuildingType::DirtRoad ||
                          st->selected_build == bani::game::BuildingType::StoneRoad ||
                          st->selected_build == bani::game::BuildingType::WoodBridge);
-                    if (st->harvest_mode || is_line_tool) {
+                    const bool is_rect_tool = st->build_mode &&
+                        bani::game::VillageSimulation::is_resizable(st->selected_build);
+                    if (st->harvest_mode || is_line_tool || is_rect_tool) {
                         st->lmb_area_drag = true;
                         st->drag_start_mx = mx;
                         st->drag_start_my = my;
@@ -915,6 +926,19 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         } else if (st->audio && st->sfx_error) {
                             st->audio->play_sound(*st->sfx_error, false, 0.65f);
                             set_banner(*st, "Ponte requer 4 Madeira por bloco sobre agua/margem!");
+                        }
+                    } else if (st->build_mode && bani::game::VillageSimulation::is_resizable(st->selected_build)) {
+                        const int x0 = std::min(st->drag_start_tx, st->hover_hit.tx);
+                        const int y0 = std::min(st->drag_start_ty, st->hover_hit.ty);
+                        const int rw = std::abs(st->hover_hit.tx - st->drag_start_tx) + 1;
+                        const int rh = std::abs(st->hover_hit.ty - st->drag_start_ty) + 1;
+                        if (st->sim->place_rect_building(st->selected_build, x0, y0, rw, rh, st->build_variant) != 0) {
+                            if (st->audio && st->sfx_place) st->audio->play_ui(*st->sfx_place, 0.8f);
+                            set_banner(*st, std::string(st->sim->spec(st->selected_build).name) + " " +
+                                            std::to_string(rw) + "x" + std::to_string(rh) + " colocado!");
+                        } else {
+                            if (st->audio && st->sfx_error) st->audio->play_ui(*st->sfx_error, 0.7f);
+                            set_banner(*st, "Dimensao invalida ou terreno bloqueado (arraste min 4x4, Stockpile 2x2)!");
                         }
                     }
                 }
@@ -1264,6 +1288,11 @@ int main(int argc, char** argv) {
 
     bani::game::VillageSimulation sim;
     const int applied_templates = sim.apply_templates(vfs);
+    for (const auto& em : enabled_mods) {
+        if (em.filename.find("unlimited") != std::string::npos || em.filename.find("Unlimited") != std::string::npos) {
+            sim.set_unlimited_mines(true);
+        }
+    }
     sim.new_world(2026u, 96, "AldeiaNova");
 
     constexpr size_t BCOUNT = static_cast<size_t>(bani::game::BuildingType::Count);
@@ -1317,8 +1346,17 @@ int main(int argc, char** argv) {
         load_render_model(vfs, renderer, stone_house_paths[v], stone_house_variants[v]);
     }
 
-    RenderModel m_oak, m_apple, m_stone, m_iron, m_male, m_female, m_deer, m_chicken, m_cow, m_sheep, m_boat, m_wheat, m_corn;
+    RenderModel m_oak, m_apple, m_stone, m_iron, m_male, m_female, m_deer, m_chicken, m_cow, m_sheep, m_boat;
     RenderModel m_animal_shelter, m_pile_stone, m_pile_iron, m_pile_coal, m_pile_firewood;
+    std::array<RenderModel, 8> crop_models{};
+    std::array<RenderModel, 8> orchard_models{};
+    std::array<RenderModel, 5> gather_models{};
+    std::array<RenderModel, 4> birch_models{};
+    std::array<RenderModel, 4> pine_models{};
+    RenderModel m_wood_fence_str, m_wood_fence_cor, m_wood_fence_gate;
+    RenderModel m_stone_fence_str, m_stone_fence_cor, m_stone_fence_gate;
+    std::array<RenderModel, 4> tombstone_models{};
+
     load_render_model(vfs, renderer, "Models\\NaturalResource\\Tree\\OakTreeMesh_resource.crs", m_oak);
     load_render_model(vfs, renderer, "Models\\NaturalResource\\FruitTrees\\AppleTreeMesh_resource.crs", m_apple);
     load_render_model(vfs, renderer, "Models\\NaturalResource\\Ore\\Ore01Mesh_resource.crs", m_stone);
@@ -1330,13 +1368,57 @@ int main(int argc, char** argv) {
     load_render_model(vfs, renderer, "Models\\Animals\\Cow\\CowMesh_resource.crs", m_cow);
     load_render_model(vfs, renderer, "Models\\Animals\\Sheep\\SheepMesh_resource.crs", m_sheep);
     load_render_model(vfs, renderer, "Models\\Buildings\\TradingPost\\BoatMesh_resource.crs", m_boat);
-    load_render_model(vfs, renderer, "Models\\NaturalResource\\Crops\\WheatMesh_resource.crs", m_wheat);
-    load_render_model(vfs, renderer, "Models\\NaturalResource\\Crops\\CornMesh_resource.crs", m_corn);
     load_render_model(vfs, renderer, "Models\\Buildings\\AnimalShelter\\AnimalShelterMesh_resource.crs", m_animal_shelter);
     load_render_model(vfs, renderer, "Models\\Resources\\StonePile2Mesh_resource.crs", m_pile_stone);
     load_render_model(vfs, renderer, "Models\\Resources\\IronPile2Mesh_resource.crs", m_pile_iron);
     load_render_model(vfs, renderer, "Models\\Resources\\CoalPile2Mesh_resource.crs", m_pile_coal);
     load_render_model(vfs, renderer, "Models\\Resources\\FirewoodPile2Mesh_resource.crs", m_pile_firewood);
+
+    static const char* CROP_PATHS[8] = {
+        "Models\\NaturalResource\\Crops\\WheatMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\CornMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\BeanMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\CabbageMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\PepperMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\PotatoMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\PumpkinMesh_resource.crs",
+        "Models\\NaturalResource\\Crops\\SquashMesh_resource.crs",
+    };
+    static const char* ORCHARD_PATHS[8] = {
+        "Models\\NaturalResource\\FruitTrees\\AppleTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\CherryTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\ChestnutTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\PeachTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\PearTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\PecanTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\PlumTreeMesh_resource.crs",
+        "Models\\NaturalResource\\FruitTrees\\WalnutTreeMesh_resource.crs",
+    };
+    static const char* GATHER_PATHS[5] = {
+        "Models\\NaturalResource\\Herbs\\BlueberryMesh_resource.crs",
+        "Models\\NaturalResource\\Herbs\\HerbMesh_resource.crs",
+        "Models\\NaturalResource\\Herbs\\MushroomMesh_resource.crs",
+        "Models\\NaturalResource\\Herbs\\OnionMesh_resource.crs",
+        "Models\\NaturalResource\\Herbs\\RootMesh_resource.crs",
+    };
+    for (size_t i = 0; i < 8; ++i) {
+        load_render_model(vfs, renderer, CROP_PATHS[i], crop_models[i]);
+        load_render_model(vfs, renderer, ORCHARD_PATHS[i], orchard_models[i]);
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        load_render_model(vfs, renderer, GATHER_PATHS[i], gather_models[i]);
+    }
+    for (size_t i = 0; i < 4; ++i) {
+        load_render_model(vfs, renderer, "Models\\NaturalResource\\Tree\\BirchTreeMesh0" + std::to_string(i + 1) + "_resource.crs", birch_models[i]);
+        load_render_model(vfs, renderer, "Models\\NaturalResource\\Tree\\PineTreeMesh0" + std::to_string(i + 1) + "_resource.crs", pine_models[i]);
+        load_render_model(vfs, renderer, "Models\\Buildings\\Cemetery\\TombstoneMesh_grave0" + std::to_string(i + 1) + ".crs", tombstone_models[i]);
+    }
+    load_render_model(vfs, renderer, "Models\\Fences\\WoodFenceStraightMesh_resource.crs", m_wood_fence_str);
+    load_render_model(vfs, renderer, "Models\\Fences\\WoodFenceCornerMesh_resource.crs", m_wood_fence_cor);
+    load_render_model(vfs, renderer, "Models\\Fences\\WoodFenceGateMesh_resource.crs", m_wood_fence_gate);
+    load_render_model(vfs, renderer, "Models\\Fences\\StoneFenceStraightMesh_resource.crs", m_stone_fence_str);
+    load_render_model(vfs, renderer, "Models\\Fences\\StoneFenceCornerMesh_resource.crs", m_stone_fence_cor);
+    load_render_model(vfs, renderer, "Models\\Fences\\StoneFenceGateMesh_resource.crs", m_stone_fence_gate);
 
     std::vector<bani::asset::Vertex3D> t_verts, w_verts;
     std::vector<uint32_t> t_idx, w_idx;
@@ -1646,9 +1728,8 @@ int main(int argc, char** argv) {
             if (b.type == bani::game::BuildingType::DirtRoad ||
                 b.type == bani::game::BuildingType::StoneRoad ||
                 b.type == bani::game::BuildingType::WoodBridge) continue;
-            const auto& sp = sim.spec(b.type);
-            const int fw = (b.rotation % 2 == 0) ? sp.footprint_w : sp.footprint_h;
-            const int fh = (b.rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
+            const int fw = sim.building_width(b);
+            const int fh = sim.building_height(b);
             if (b.type == bani::game::BuildingType::CropField) {
                 append_terrain_decal_grid(dec_crop_v, sim.terrain(), b.tx, b.ty, fw, fh, 0.05f, 0.5f, {0.95f, 0.92f, 0.85f, 0.85f});
             } else if (b.type == bani::game::BuildingType::Orchard) {
@@ -1688,6 +1769,11 @@ int main(int argc, char** argv) {
             const int dh = std::abs(st.hover_hit.ty - st.drag_start_ty) + 1;
             if (st.harvest_mode) {
                 append_terrain_decal_grid(dec_clr_v, sim.terrain(), x0, y0, dw, dh, 0.09f, 1.0f, {1.0f, 0.85f, 0.25f, 0.68f});
+            } else if (st.build_mode && bani::game::VillageSimulation::is_resizable(st.selected_build)) {
+                const bool ok = sim.can_place_rect_building(st.selected_build, x0, y0, dw, dh);
+                append_terrain_decal_grid(dec_sel_v, sim.terrain(), x0, y0, dw, dh, 0.09f, 1.0f,
+                                          ok ? bani::video::Color4{0.35f, 0.98f, 0.45f, 0.72f}
+                                             : bani::video::Color4{1.0f, 0.30f, 0.25f, 0.74f});
             } else {
                 append_terrain_decal_grid(dec_sel_v, sim.terrain(), x0, y0, dw, dh, 0.09f, 1.0f, {0.45f, 0.95f, 0.55f, 0.68f});
             }
@@ -1712,8 +1798,14 @@ int main(int argc, char** argv) {
 
             const RenderModel* rm = &m_oak;
             if (n.kind == bani::game::NaturalKind::AppleTree) rm = &m_apple;
+            else if (n.kind == bani::game::NaturalKind::BirchTree) rm = &birch_models[n.variant % 4];
+            else if (n.kind == bani::game::NaturalKind::PineTree) rm = &pine_models[n.variant % 4];
             else if (n.kind == bani::game::NaturalKind::StoneRock) rm = &m_stone;
             else if (n.kind == bani::game::NaturalKind::IronOre) rm = &m_iron;
+            else if (static_cast<int>(n.kind) >= static_cast<int>(bani::game::NaturalKind::Blueberry)) {
+                const size_t gi = static_cast<size_t>(static_cast<int>(n.kind) - static_cast<int>(bani::game::NaturalKind::Blueberry));
+                if (gi < 5) rm = &gather_models[gi];
+            }
             if (!rm->loaded) continue;
 
             const float wz = sim.terrain().height_at_world(wx, wy);
@@ -1724,31 +1816,63 @@ int main(int argc, char** argv) {
             opts.ao_tex = rm->ao.valid() ? &rm->ao : nullptr;
             opts.billboard = rm->has_billboards;
             opts.roof_snow = rm->has_roof_snow;
-            const bool is_tree = (n.kind == bani::game::NaturalKind::OakTree || n.kind == bani::game::NaturalKind::AppleTree);
+            const bool is_deciduous = (n.kind == bani::game::NaturalKind::OakTree ||
+                                       n.kind == bani::game::NaturalKind::AppleTree ||
+                                       n.kind == bani::game::NaturalKind::BirchTree);
             if (n.marked_for_harvest) {
                 opts.tint = {1.25f, 0.95f, 0.55f, 1.0f};
-            } else if (is_tree && sim.is_autumn()) {
-                opts.tint = {1.22f, 0.84f, 0.42f, 1.0f}; // Golden Banished Autumn foliage!
+            } else if (is_deciduous && sim.is_autumn()) {
+                opts.tint = {1.22f, 0.84f, 0.42f, 1.0f}; // Golden Banished Autumn foliage (Pines stay evergreen!)
             } else {
                 opts.tint = {1.0f, 1.0f, 1.0f, 1.0f};
             }
             renderer.draw_mesh_ex(rm->mesh, world, rm->diffuse, opts);
         }
 
+        auto draw_fence_perimeter = [&](int tx, int ty, int fw, int fh,
+                                        const RenderModel& f_str, const RenderModel& f_cor, const RenderModel& f_gate) {
+            if (!f_str.loaded) return;
+            auto draw_f = [&](const RenderModel& rm, float fx, float fy, float yaw) {
+                if (!rm.loaded) return;
+                const float fz = sim.terrain().height_at_world(fx, fy);
+                const auto world = bani::math::Mat4::multiply(bani::math::Mat4::rotation_z(yaw), bani::math::Mat4::translation(fx, fy, fz));
+                bani::video::D3D11Renderer::Draw3DOptions fo;
+                fo.ao_tex = rm.ao.valid() ? &rm.ao : nullptr;
+                fo.roof_snow = rm.has_roof_snow;
+                renderer.draw_mesh_ex(rm.mesh, world, rm.diffuse, fo);
+            };
+            const int mid_x = tx + fw / 2;
+            for (int x = tx; x < tx + fw; ++x) {
+                const bool is_gate = (x == mid_x && f_gate.loaded);
+                draw_f(is_gate ? f_gate : f_str, static_cast<float>(x) + 0.5f, static_cast<float>(ty) + 0.12f, 0.0f);
+                draw_f(f_str, static_cast<float>(x) + 0.5f, static_cast<float>(ty + fh) - 0.12f, 3.14159f);
+            }
+            for (int y = ty; y < ty + fh; ++y) {
+                draw_f(f_str, static_cast<float>(tx) + 0.12f, static_cast<float>(y) + 0.5f, 1.5707963f);
+                draw_f(f_str, static_cast<float>(tx + fw) - 0.12f, static_cast<float>(y) + 0.5f, -1.5707963f);
+            }
+            if (f_cor.loaded) {
+                draw_f(f_cor, static_cast<float>(tx) + 0.12f, static_cast<float>(ty) + 0.12f, 0.0f);
+                draw_f(f_cor, static_cast<float>(tx + fw) - 0.12f, static_cast<float>(ty) + 0.12f, 1.5707963f);
+                draw_f(f_cor, static_cast<float>(tx + fw) - 0.12f, static_cast<float>(ty + fh) - 0.12f, 3.14159f);
+                draw_f(f_cor, static_cast<float>(tx) + 0.12f, static_cast<float>(ty + fh) - 0.12f, -1.5707963f);
+            }
+        };
+
         for (const auto& b : sim.buildings()) {
             const size_t idx = static_cast<size_t>(b.type);
             const auto& sp = sim.spec(b.type);
+            const int bfw = sim.building_width(b);
+            const int bfh = sim.building_height(b);
 
-            // Render real 3D Wheat / Corn stalks inside completed CropFields!
+            // Render all 8 real 3D Crops inside completed CropFields (supports drag-resized W x H)!
             if (b.type == bani::game::BuildingType::CropField) {
                 if (!b.complete) continue;
-                const RenderModel& crop_rm = (b.variant % 2 == 0) ? m_wheat : m_corn;
+                const RenderModel& crop_rm = crop_models[b.variant % 8];
                 if (!crop_rm.loaded) continue;
                 const float g_scale = 0.25f + 0.75f * b.crop_growth;
-                const int fw = (b.rotation % 2 == 0) ? sp.footprint_w : sp.footprint_h;
-                const int fh = (b.rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
-                for (int cy = 0; cy < fh; ++cy) {
-                    for (int cx = 0; cx < fw; ++cx) {
+                for (int cy = 0; cy < bfh; ++cy) {
+                    for (int cx = 0; cx < bfw; ++cx) {
                         const float wx = static_cast<float>(b.tx + cx) + 0.5f;
                         const float wy = static_cast<float>(b.ty + cy) + 0.5f;
                         const float wz = sim.terrain().height_at_world(wx, wy);
@@ -1763,12 +1887,14 @@ int main(int argc, char** argv) {
                 continue;
             }
 
-            // Render real 3D AppleTree rows inside completed Orchards!
+            // Render all 8 real 3D Fruit Trees inside completed Orchards (supports drag-resized W x H)!
             if (b.type == bani::game::BuildingType::Orchard) {
-                if (!b.complete || !m_apple.loaded) continue;
+                if (!b.complete) continue;
+                const RenderModel& orm = orchard_models[b.variant % 8].loaded ? orchard_models[b.variant % 8] : m_apple;
+                if (!orm.loaded) continue;
                 const float o_scale = 0.45f + 0.55f * b.crop_growth;
-                for (int cy = 1; cy < sp.footprint_h; cy += 2) {
-                    for (int cx = 1; cx < sp.footprint_w; cx += 2) {
+                for (int cy = 1; cy < bfh; cy += 2) {
+                    for (int cx = 1; cx < bfw; cx += 2) {
                         const float wx = static_cast<float>(b.tx + cx) + 0.5f;
                         const float wy = static_cast<float>(b.ty + cy) + 0.5f;
                         const float wz = sim.terrain().height_at_world(wx, wy);
@@ -1776,10 +1902,10 @@ int main(int argc, char** argv) {
                             bani::math::Mat4::scale(o_scale),
                             bani::math::Mat4::translation(wx, wy, wz));
                         bani::video::D3D11Renderer::Draw3DOptions opts;
-                        opts.ao_tex = m_apple.ao.valid() ? &m_apple.ao : nullptr;
-                        opts.billboard = m_apple.has_billboards;
+                        opts.ao_tex = orm.ao.valid() ? &orm.ao : nullptr;
+                        opts.billboard = orm.has_billboards;
                         if (sim.is_autumn()) opts.tint = {1.20f, 0.85f, 0.45f, 1.0f};
-                        renderer.draw_mesh_ex(m_apple.mesh, world, m_apple.diffuse, opts);
+                        renderer.draw_mesh_ex(orm.mesh, world, orm.diffuse, opts);
                     }
                 }
                 continue;
@@ -1792,8 +1918,8 @@ int main(int argc, char** argv) {
                 const int amounts[4] = {sim.resources().stone, sim.resources().iron, sim.resources().coal, sim.resources().firewood};
                 for (int p = 0; p < 4; ++p) {
                     if (amounts[p] <= 0 || !piles[p]->loaded) continue;
-                    const float wx = static_cast<float>(b.tx + 1 + (p % 2) * 2) + 0.5f;
-                    const float wy = static_cast<float>(b.ty + 1 + (p / 2) * 2) + 0.5f;
+                    const float wx = static_cast<float>(b.tx) + std::min(static_cast<float>(bfw) - 0.5f, 0.8f + static_cast<float>(p % 2) * 2.0f);
+                    const float wy = static_cast<float>(b.ty) + std::min(static_cast<float>(bfh) - 0.5f, 0.8f + static_cast<float>(p / 2) * 2.0f);
                     const float wz = sim.terrain().height_at_world(wx, wy);
                     const auto world = bani::math::Mat4::translation(wx, wy, wz);
                     renderer.draw_mesh(piles[p]->mesh, world, piles[p]->diffuse, piles[p]->ao.valid() ? &piles[p]->ao : nullptr);
@@ -1801,17 +1927,37 @@ int main(int argc, char** argv) {
                 continue;
             }
 
-            // Render AnimalShelter on edge of completed Pasture!
+            // Render 3D Wood Fence Perimeter + AnimalShelter on completed Pasture!
             if (b.type == bani::game::BuildingType::Pasture) {
-                if (b.complete && m_animal_shelter.loaded) {
-                    const float wx = static_cast<float>(b.tx) + 1.5f;
-                    const float wy = static_cast<float>(b.ty) + 1.5f;
-                    const float wz = sim.terrain().height_at_world(wx, wy);
-                    const auto world = bani::math::Mat4::translation(wx, wy, wz);
-                    bani::video::D3D11Renderer::Draw3DOptions opts;
-                    opts.ao_tex = m_animal_shelter.ao.valid() ? &m_animal_shelter.ao : nullptr;
-                    opts.roof_snow = m_animal_shelter.has_roof_snow;
-                    renderer.draw_mesh_ex(m_animal_shelter.mesh, world, m_animal_shelter.diffuse, opts);
+                if (b.complete) {
+                    draw_fence_perimeter(b.tx, b.ty, bfw, bfh, m_wood_fence_str, m_wood_fence_cor, m_wood_fence_gate);
+                    if (m_animal_shelter.loaded) {
+                        const float wx = static_cast<float>(b.tx) + 1.5f;
+                        const float wy = static_cast<float>(b.ty) + 1.5f;
+                        const float wz = sim.terrain().height_at_world(wx, wy);
+                        const auto world = bani::math::Mat4::translation(wx, wy, wz);
+                        bani::video::D3D11Renderer::Draw3DOptions opts;
+                        opts.ao_tex = m_animal_shelter.ao.valid() ? &m_animal_shelter.ao : nullptr;
+                        opts.roof_snow = m_animal_shelter.has_roof_snow;
+                        renderer.draw_mesh_ex(m_animal_shelter.mesh, world, m_animal_shelter.diffuse, opts);
+                    }
+                }
+                continue;
+            }
+
+            // Render 3D Stone Fence Perimeter + Gate + Individual Tombstones on completed Cemetery!
+            if (b.type == bani::game::BuildingType::Cemetery && b.complete) {
+                draw_fence_perimeter(b.tx, b.ty, bfw, bfh, m_stone_fence_str, m_stone_fence_cor, m_stone_fence_gate);
+                const int cols = std::max(1, bfw - 2);
+                const int rows = std::max(1, bfh - 2);
+                const int max_graves = std::min(b.graves_used, cols * rows);
+                for (int g = 0; g < max_graves; ++g) {
+                    const RenderModel& tm = tombstone_models[static_cast<size_t>(g) % 4];
+                    if (!tm.loaded) continue;
+                    const float gx = static_cast<float>(b.tx + 1 + (g % cols)) + 0.5f;
+                    const float gy = static_cast<float>(b.ty + 1 + (g / cols)) + 0.5f;
+                    const float gz = sim.terrain().height_at_world(gx, gy);
+                    renderer.draw_mesh(tm.mesh, bani::math::Mat4::translation(gx, gy, gz), tm.diffuse, tm.ao.valid() ? &tm.ao : nullptr);
                 }
                 continue;
             }
@@ -2355,25 +2501,33 @@ int main(int argc, char** argv) {
                     : ("Em obra: " + std::to_string(static_cast<int>(100.0f * ib->build_progress / std::max(0.1f, isp.work_required))) + "%");
                 renderer.draw_text(font, tex_font, st_line, 682.0f, 134.0f, 0.82f, {0.86f, 0.94f, 0.88f, 1.0f});
 
-                std::string extra = "Pegada: " + std::to_string(isp.footprint_w) + "x" + std::to_string(isp.footprint_h);
-                if (ib->type == bani::game::BuildingType::Cemetery) extra = "Sepulturas: " + std::to_string(ib->graves_used) + "/24";
-                else if (ib->type == bani::game::BuildingType::TownHall) extra = "Nomades aguardando: " + std::to_string(sim.pending_nomads());
-                else if (ib->type == bani::game::BuildingType::IronMine) extra = std::string("Extracao: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Carvao");
-                else if (ib->type == bani::game::BuildingType::CropField) extra = std::string("Cultura: ") + ((ib->variant % 2 == 0) ? "Trigo" : "Milho");
+                std::string extra = "Pegada: " + std::to_string(sim.building_width(*ib)) + "x" + std::to_string(sim.building_height(*ib));
+                if (ib->type == bani::game::BuildingType::Cemetery) extra = "Sepulturas: " + std::to_string(ib->graves_used) + "/" + std::to_string(std::max(4, (sim.building_width(*ib) - 2) * (sim.building_height(*ib) - 2)));
+                else if (ib->type == bani::game::BuildingType::TownHall) extra = "Nomades aguardando: " + std::to_string(sim.pending_nomads()) + " | Dieta: " + std::to_string(sim.diet_variety_count()) + "/4";
+                else if (ib->type == bani::game::BuildingType::IronMine) extra = std::string("Extracao: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Carvao") + " | Rest: " + (sim.unlimited_mines() || ib->remaining_yield < 0 ? std::string("Ilim.") : std::to_string(ib->remaining_yield));
+                else if (ib->type == bani::game::BuildingType::Quarry) extra = "Pedreira | Restante: " + (sim.unlimited_mines() || ib->remaining_yield < 0 ? std::string("Ilimitado") : std::to_string(ib->remaining_yield));
+                else if (ib->type == bani::game::BuildingType::CropField) extra = std::string("Cultura: ") + bani::game::VillageSimulation::crop_name(ib->variant);
+                else if (ib->type == bani::game::BuildingType::Orchard) extra = std::string("Pomar: ") + bani::game::VillageSimulation::orchard_name(ib->variant);
+                else if (ib->type == bani::game::BuildingType::Blacksmith) extra = std::string("Ferram.: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Aco (2x)") + " (" + std::to_string(res.iron_tools) + "/" + std::to_string(res.steel_tools) + ")";
+                else if (ib->type == bani::game::BuildingType::Tailor) {
+                    static const char* CT[3] = {"Couro", "La", "Quente (2x)"};
+                    extra = std::string("Casacos: ") + CT[ib->variant % 3] + " (Q:" + std::to_string(res.warm_coats) + ")";
+                }
                 else if (ib->type == bani::game::BuildingType::Pasture) {
                     static const char* SP[3] = {"Vacas", "Ovelhas", "Galinhas"};
-                    extra = std::string("Rebanho: ") + SP[ib->variant % 3];
+                    extra = std::string("Rebanho: ") + SP[ib->variant % 3] + " (" + std::to_string(sim.building_width(*ib)) + "x" + std::to_string(sim.building_height(*ib)) + ")";
                 }
-                renderer.draw_text(font, tex_font, extra, 682.0f, 166.0f, 0.80f, {0.88f, 0.90f, 0.94f, 1.0f});
-                renderer.draw_text(font, tex_font, "Ale:" + std::to_string(res.ale) + " Coal:" + std::to_string(res.coal) + " Leather:" + std::to_string(res.leather),
-                                   682.0f, 196.0f, 0.76f, {0.80f, 0.86f, 0.90f, 1.0f});
+                renderer.draw_text(font, tex_font, extra, 682.0f, 166.0f, 0.78f, {0.88f, 0.90f, 0.94f, 1.0f});
+                renderer.draw_text(font, tex_font, "Dieta:" + std::to_string(sim.diet_variety_count()) + "/4  Aco:" + std::to_string(res.steel_tools) + "  Warm:" + std::to_string(res.warm_coats) + "  Ale:" + std::to_string(res.ale),
+                                   682.0f, 196.0f, 0.74f, {0.80f, 0.86f, 0.90f, 1.0f});
 
                 renderer.draw_rect(682.0f, 236.0f, 122.0f, 36.0f, {0.22f, 0.28f, 0.36f, 0.95f});
                 renderer.draw_text(font, tex_font, ib->work_paused ? "Retomar" : "Pausar", 710.0f, 244.0f, 0.80f, {0.95f, 0.98f, 1.0f, 1.0f});
 
                 const char* mid_lbl = (ib->type == bani::game::BuildingType::TownHall)
                     ? (sim.pending_nomads() > 0 ? "Aceitar Nom." : "Chamar Nom.")
-                    : (ib->type == bani::game::BuildingType::TradingPost ? "Comercio" : "Variante");
+                    : (ib->type == bani::game::BuildingType::TradingPost ? "Comercio"
+                       : ((ib->type == bani::game::BuildingType::WoodHouse && ib->complete) ? "Upgr. Pedra" : "Variante"));
                 renderer.draw_rect(814.0f, 236.0f, 130.0f, 36.0f, {0.22f, 0.36f, 0.24f, 0.95f});
                 renderer.draw_text(font, tex_font, mid_lbl, 830.0f, 244.0f, 0.80f, {0.95f, 1.0f, 0.95f, 1.0f});
 
