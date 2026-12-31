@@ -24,6 +24,7 @@ _netrc
 # 2. Arquivos Originais do Jogo, Mods, Savegames e Projetos de Engenharia Reversa
 # ==============================================================================
 Banished/
+prints/
 00_inbox/*
 !00_inbox/.gitkeep
 02_projects/*

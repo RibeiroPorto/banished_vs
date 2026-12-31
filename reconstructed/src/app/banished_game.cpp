@@ -297,14 +297,42 @@ struct GameUIState {
     bool show_event_log = false;
     bool show_paths = false;
     bool show_townhall = false;
-    int townhall_tab = 0; // 0=Overview, 1=Inventory, 2=Production, 3=Graphs, 4=Buildings/Nomads
+    int townhall_tab = 0; // 0=Overview, 1=Production, 2=Inventory, 3=Graphs, 4=Nomads, 5=Trade Items
+    int th_prod_years_idx = 0; // 0=1yr, 1=2yr, 2=5yr, 3=10yr, 4=25yr, 5=50yr, 6=100yr
+    int th_inv_sort = 0;       // 0=By quantity, 1=By name
+    int th_inv_filter = 0;     // 0=Storage, 1=Homes, 2=TradePosts, 3=All
+    int th_graph_type = 0;     // 0=Population, 1=Food, 2=Logs/Fuel, 3=Stone/Iron/Coal, 4=Tools/Clothes
+    std::array<bool, 4> th_graph_vis{true, true, true, true};
+    int options_tab = 0;       // 0=Game, 1=Video, 2=Audio, 3=Input
+    int trade_tab = 0;         // 0=Inventory, 1=Trade, 2=Purchase, 3=Orders
+    int trade_inv_sort = 0;    // 0=By name, 1=By quantity
+    int citizen_tab = 0;       // 0=Details, 1=Inventory
+    int residence_tab = 0;     // 0=Occupants, 1=Inventory
+    bool show_bldg_inventory = false;
+    bool show_bldg_cycle = false;
+    bool show_camera_panel = false;
+    bool show_speed_bar = false;
+    uint32_t last_goto_bldg_id = 0;
+    std::array<int, static_cast<size_t>(bani::game::ItemId::Count)> trade_buy_draft{};
+    std::array<int, static_cast<size_t>(bani::game::ItemId::Count)> trade_sell_draft{};
+    std::array<int, 3> trade_buy_livestock_draft{};
+    int trade_buy_crop_seed = -1;
+    int trade_buy_orchard_seed = -1;
     bool show_limits = false;
     bool show_options = false;
     bool show_achievements = false;
     bool show_help = false;
     bool use_fahrenheit = false;
     bool shadows_enabled = true;
-    bool edge_scroll = false;
+    bool edge_scroll = true;
+    bool auto_slow_disaster = true;
+    bool show_weather_fx = true;
+    bool show_status_icons = true;
+    bool pause_unfocused = false;
+    bool vsync_on = true;
+    bool fullscreen_on = false;
+    bool sw_mouse = false;
+    bool clip_mouse = false;
     bool request_reload_loc = false;
     bool request_quit = false;
     int autosave_interval_min = 5; // 0=Off, 5, 10, 15
@@ -549,57 +577,129 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
         }
     }
 
-    // 0d. Phase 6 Dialogs: TownHall 5-Tabs (B), Resource Limits (I), Options (O), Achievements (V), Help (F1)
-    if (st.show_townhall && mx >= 200 && mx <= 1080 && my >= 86 && my <= 566) {
-        if (mx >= 1044 && mx <= 1072 && my >= 94 && my <= 122) { st.show_townhall = false; return true; }
-        if (my >= 130 && my <= 162 && mx >= 216 && mx <= 1064) {
-            st.townhall_tab = std::clamp((mx - 216) / 168, 0, 4);
+    // 0d. Phase 22: TownHall 6-Tabs (B) — Overview, Production, Inventory, Graphs, Nomads, Trade Items
+    if (st.show_townhall && mx >= 180 && mx <= 1080 && my >= 76 && my <= 596) {
+        if (mx >= 1048 && mx <= 1074 && my >= 82 && my <= 108) { st.show_townhall = false; return true; }
+        if (my >= 110 && my <= 138 && mx >= 192 && mx <= 1044) {
+            st.townhall_tab = std::clamp((mx - 192) / 142, 0, 5);
             if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
             return true;
         }
-        if (st.townhall_tab == 4 && st.sim && my >= 506 && my <= 544) {
-            if (mx >= 220 && mx <= 400) { st.sim->accept_nomads(); return true; }
-            if (mx >= 420 && mx <= 600) { st.sim->deny_nomads(); return true; }
-        }
-        return true;
-    }
-    if (st.show_limits && st.sim && mx >= 360 && mx <= 920 && my >= 100 && my <= 510) {
-        if (mx >= 884 && mx <= 912 && my >= 108 && my <= 136) { st.show_limits = false; return true; }
-        if (my >= 152 && my < 472) {
-            const int row = (my - 152) / 32;
-            auto& L = st.sim->limits();
-            int* ptrs[10] = {&L.food, &L.logs, &L.stone, &L.iron, &L.coal, &L.firewood, &L.tools, &L.coats, &L.herbs, &L.ale};
-            const int step = (row <= 5) ? 50 : 10;
-            if (row >= 0 && row < 10) {
-                if (mx >= 770 && mx <= 812) { *ptrs[row] = std::max(0, *ptrs[row] - step); if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.5f); return true; }
-                if (mx >= 824 && mx <= 866) { *ptrs[row] += step; if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.5f); return true; }
+        if (st.sim) {
+            if (st.townhall_tab == 0 && mx >= 510 && mx <= 1060 && my >= 188 && my <= 570) {
+                const int row = (my - 188) / 30;
+                if (row >= 1 && row < static_cast<int>(bani::game::CitizenJob::Count)) {
+                    const auto job = static_cast<bani::game::CitizenJob>(row);
+                    if (mx >= 776 && mx <= 796) {
+                        const int d = ((my - 188) % 30 < 15) ? +1 : -1;
+                        if (st.sim->adjust_profession(job, d) && st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                        return true;
+                    }
+                    if (mx >= 988 && mx <= 1036) {
+                        const uint32_t bid = st.sim->next_building_for_job(job, st.last_goto_bldg_id);
+                        if (bid != 0) {
+                            st.last_goto_bldg_id = bid;
+                            if (const auto* jb = st.sim->find_building_by_id(bid)) {
+                                st.cam_x = static_cast<float>(jb->tx) + 2.0f;
+                                st.cam_y = static_cast<float>(jb->ty) + 2.0f;
+                                st.inspected_building_id = bid;
+                            }
+                        }
+                        if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                        return true;
+                    }
+                }
+            } else if (st.townhall_tab == 1) {
+                if (mx >= 790 && mx <= 1054 && my >= 146 && my <= 172) {
+                    st.th_prod_years_idx = (st.th_prod_years_idx + 1) % 7;
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+                if (mx >= 352 && mx <= 464 && my >= 206 && my < 206 + 11 * 32) {
+                    const int row = (my - 206) / 32;
+                    const int d = ((my - 206) % 32 < 16) ? +50 : -50;
+                    st.sim->adjust_category_limit(static_cast<bani::game::ResourceCategory>(row), d);
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+            } else if (st.townhall_tab == 2) {
+                if (mx >= 430 && mx <= 650 && my >= 146 && my <= 172) {
+                    st.th_inv_sort = (st.th_inv_sort + 1) % 2;
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+                if (mx >= 740 && mx <= 1054 && my >= 146 && my <= 172) {
+                    st.th_inv_filter = (st.th_inv_filter + 1) % 4;
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+            } else if (st.townhall_tab == 3) {
+                if (my >= 500 && my <= 526 && mx >= 200 && mx <= 1040) {
+                    const int s = std::clamp((mx - 200) / 210, 0, 3);
+                    st.th_graph_vis[static_cast<size_t>(s)] = !st.th_graph_vis[static_cast<size_t>(s)];
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+                if (my >= 542 && my <= 572) {
+                    if (mx >= 310 && mx <= 540) { st.th_prod_years_idx = (st.th_prod_years_idx + 1) % 7; return true; }
+                    if (mx >= 760 && mx <= 1054) { st.th_graph_type = (st.th_graph_type + 1) % 5; return true; }
+                }
+            } else if (st.townhall_tab == 4) {
+                if (my >= 350 && my <= 430) {
+                    if (mx >= 460 && mx <= 570) { st.sim->deny_nomads(); return true; }
+                    if (mx >= 690 && mx <= 800) { st.sim->accept_nomads(); return true; }
+                }
             }
         }
         return true;
     }
-    if (st.show_options && mx >= 320 && mx <= 960 && my >= 100 && my <= 530) {
-        if (mx >= 924 && mx <= 952 && my >= 108 && my <= 136) { st.show_options = false; return true; }
-        if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
-        auto cycle_vol = [&](bani::audio::AudioChannel ch) {
-            if (!st.audio) return;
-            float v = st.audio->channel_volume(ch) + 0.25f;
-            if (v > 1.05f) v = 0.0f;
-            st.audio->set_channel_volume(ch, v);
-        };
-        if (mx >= 560 && mx <= 920) {
-            if (my >= 156 && my <= 188) { cycle_vol(bani::audio::AudioChannel::Master); return true; }
-            if (my >= 198 && my <= 230) { cycle_vol(bani::audio::AudioChannel::Music); return true; }
-            if (my >= 240 && my <= 272) { cycle_vol(bani::audio::AudioChannel::Sfx); return true; }
-            if (my >= 282 && my <= 314) { cycle_vol(bani::audio::AudioChannel::Ambient); return true; }
-            if (my >= 324 && my <= 356) { st.use_fahrenheit = !st.use_fahrenheit; return true; }
-            if (my >= 366 && my <= 398) { st.shadows_enabled = !st.shadows_enabled; return true; }
-            if (my >= 408 && my <= 440) { st.autosave_interval_min = (st.autosave_interval_min + 5) % 20; return true; }
+    if (st.show_limits && st.sim && mx >= 360 && mx <= 920 && my >= 100 && my <= 540) {
+        if (mx >= 884 && mx <= 912 && my >= 106 && my <= 132) { st.show_limits = false; return true; }
+        if (my >= 146 && my < 146 + 11 * 32) {
+            const int row = (my - 146) / 32;
+            const int step = (row <= 5) ? 50 : 10;
+            if (row >= 0 && row < 11) {
+                if (mx >= 770 && mx <= 812) { st.sim->adjust_category_limit(static_cast<bani::game::ResourceCategory>(row), -step); if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f); return true; }
+                if (mx >= 824 && mx <= 866) { st.sim->adjust_category_limit(static_cast<bani::game::ResourceCategory>(row), +step); if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f); return true; }
+            }
         }
-        if (my >= 464 && my <= 502 && st.sim) {
-            const int sc = std::clamp((mx - 340) / 150, 0, 3);
-            st.sim->start_tutorial(sc);
-            st.show_options = false;
+        return true;
+    }
+    // Phase 23: Authentic 4-Tab Options Dialog (Game | Video | Audio | Input) + Cancel / Apply / Ok
+    if (st.show_options && mx >= 320 && mx <= 960 && my >= 100 && my <= 560) {
+        if (mx >= 928 && mx <= 954 && my >= 106 && my <= 132) { st.show_options = false; return true; }
+        if (my >= 132 && my <= 166 && mx >= 334 && mx <= 646) {
+            st.options_tab = std::clamp((mx - 334) / 78, 0, 3);
+            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
             return true;
+        }
+        if (my >= 516 && my <= 546) {
+            if (mx >= 560 && mx <= 680) { st.show_options = false; return true; }
+            if (mx >= 690 && mx <= 810) { set_banner(st, "Configuracoes aplicadas!"); return true; }
+            if (mx >= 820 && mx <= 940) { st.show_options = false; set_banner(st, "Configuracoes salvas!"); return true; }
+        }
+        if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+        if (st.options_tab == 0 && mx >= 600 && mx <= 920) {
+            if (my >= 180 && my <= 208) st.edge_scroll = !st.edge_scroll;
+            else if (my >= 214 && my <= 242) st.auto_slow_disaster = !st.auto_slow_disaster;
+            else if (my >= 248 && my <= 276) st.use_fahrenheit = !st.use_fahrenheit;
+            else if (my >= 282 && my <= 310) st.show_weather_fx = !st.show_weather_fx;
+            else if (my >= 316 && my <= 344) st.show_status_icons = !st.show_status_icons;
+            else if (my >= 350 && my <= 378) st.pause_unfocused = !st.pause_unfocused;
+            else if (my >= 384 && my <= 416) st.autosave_interval_min = (st.autosave_interval_min + 5) % 20;
+        } else if (st.options_tab == 1 && mx >= 600 && mx <= 920) {
+            if (my >= 282 && my <= 310) st.vsync_on = !st.vsync_on;
+            else if (my >= 316 && my <= 344) st.fullscreen_on = !st.fullscreen_on;
+            else if (my >= 418 && my <= 446) st.shadows_enabled = !st.shadows_enabled;
+        } else if (st.options_tab == 2 && mx >= 560 && mx <= 920 && st.audio) {
+            const float pct = std::clamp(static_cast<float>(mx - 560) / 360.0f, 0.0f, 1.0f);
+            if (my >= 184 && my <= 216) st.audio->set_channel_volume(bani::audio::AudioChannel::Master, pct);
+            else if (my >= 228 && my <= 260) st.audio->set_channel_volume(bani::audio::AudioChannel::Music, pct);
+            else if (my >= 272 && my <= 304) st.audio->set_channel_volume(bani::audio::AudioChannel::Sfx, pct);
+            else if (my >= 316 && my <= 348) st.audio->set_channel_volume(bani::audio::AudioChannel::Ambient, pct);
+        } else if (st.options_tab == 3 && mx >= 600 && mx <= 920) {
+            if (my >= 180 && my <= 208) st.sw_mouse = !st.sw_mouse;
+            else if (my >= 214 && my <= 242) st.clip_mouse = !st.clip_mouse;
         }
         return true;
     }
@@ -751,191 +851,331 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
         return true;
     }
 
-    // 2. Trade Window (K) — 5 Merchant Profiles + Seed/Livestock Unlocks + Custom Orders + Auto-Purchase (x=820..1256, y=86..518)
-    if (st.show_trade && mx >= 820 && mx <= 1256 && my >= 86 && my <= 518) {
-        if (mx >= 1220 && mx <= 1248 && my >= 94 && my <= 122) {
-            st.show_trade = false;
+    // 2. Phase 25: Authentic 4-Tab Trading Post Dialog (x=540..1240, y=82..540)
+    if (st.show_trade && mx >= 540 && mx <= 1240 && my >= 82 && my <= 540) {
+        if (mx >= 1208 && mx <= 1234 && my >= 88 && my <= 114) { st.show_trade = false; return true; }
+        // 4 Tabs: Inventory | Trade | Purchase | Orders (y=114..142, x=552 + t*116)
+        if (my >= 114 && my <= 142 && mx >= 552 && mx <= 1016) {
+            st.trade_tab = std::clamp((mx - 552) / 116, 0, 3);
+            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+            return true;
+        }
+        // Top-right [Work] / Summon Boat button (x=1136..1228, y=114..142)
+        if (st.sim && mx >= 1136 && mx <= 1228 && my >= 114 && my <= 142) {
+            for (const auto& tb_b : st.sim->buildings()) {
+                if (tb_b.type == bani::game::BuildingType::TradingPost) {
+                    st.sim->toggle_building_pause(tb_b.id);
+                    break;
+                }
+            }
+            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
             return true;
         }
         if (st.sim) {
-            // [Chamar / Dispensar Barco] (x=838..1030, y=378..410)
-            if (mx >= 838 && mx <= 1030 && my >= 378 && my <= 410) {
-                if (st.sim->trader_boat().docked) {
-                    st.sim->dismiss_trader_boat();
-                    set_banner(st, "Barco mercador dispensado!");
-                } else {
-                    st.sim->summon_trader_boat();
-                    set_banner(st, "Barco Mercador chamado no rio!");
-                }
-                if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
-                return true;
-            }
-            // [Auto-Compra ON/OFF] (x=1042..1240, y=378..410)
-            if (mx >= 1042 && mx <= 1240 && my >= 378 && my <= 410) {
-                st.sim->set_auto_purchase(!st.sim->auto_purchase());
-                if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
-                return true;
-            }
-            // [Pedido / Order] cycle (x=838..1240, y=420..452)
-            if (mx >= 838 && mx <= 1240 && my >= 420 && my <= 452) {
-                st.sim->set_trade_order((st.sim->trade_order() + 1) % 9);
-                if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
-                return true;
-            }
-            // [Semente Lavoura] [Muda Pomar] [Gado] unlock buttons (y=464..498)
-            if (my >= 464 && my <= 498) {
-                int kind = -1;
-                if (mx >= 838 && mx <= 964) kind = 0;
-                else if (mx >= 974 && mx <= 1102) kind = 1;
-                else if (mx >= 1112 && mx <= 1240) kind = 2;
-                if (kind >= 0) {
-                    if (st.sim->buy_seed_or_livestock(kind)) {
-                        if (st.audio && st.sfx_place) st.audio->play_ui(*st.sfx_place, 0.75f);
-                        set_banner(st, "Nova semente/rebanho desbloqueado no Trading Post!");
-                    } else if (st.audio && st.sfx_error) {
-                        st.audio->play_ui(*st.sfx_error, 0.65f);
-                        set_banner(st, "Precisa de barco atracado, 15-20 Lenha e itens bloqueados!");
-                    }
+            if (st.trade_tab == 0) { // Inventory tab (2 columns x 10 visible items)
+                if (mx >= 650 && mx <= 830 && my >= 150 && my <= 174) {
+                    st.trade_inv_sort = (st.trade_inv_sort + 1) % 2;
                     return true;
                 }
-            }
-            // Barter rows (y=172 + row*32, button x=1136..1240)
-            if (mx >= 1136 && mx <= 1240 && my >= 172 && my < 364) {
-                const int row = (my - 172) / 32;
-                bool ok = false;
-                if (row == 0) ok = st.sim->execute_trade(0, 10, 40, 0, 0, 0, 0, 0);
-                else if (row == 1) ok = st.sim->execute_trade(0, 10, 0, 5, 0, 0, 0, 0);
-                else if (row == 2) ok = st.sim->execute_trade(0, 10, 0, 0, 8, 0, 0, 0);
-                else if (row == 3) ok = st.sim->execute_trade(0, 10, 0, 0, 0, 5, 0, 0);
-                else if (row == 4) ok = st.sim->execute_trade(0, 10, 0, 0, 0, 0, 2, 0);
-                else if (row == 5) ok = st.sim->execute_trade(0, 10, 0, 0, 0, 0, 0, 10);
-                if (ok) {
-                    if (st.audio && st.sfx_place) st.audio->play_sound(*st.sfx_place, false, 0.7f);
-                    set_banner(st, "Troca comercial concluida com o barco mercador!");
-                } else if (st.audio && st.sfx_error) {
-                    st.audio->play_sound(*st.sfx_error, false, 0.65f);
-                    set_banner(st, "Barco precisa estar atracado e vila precisa de 10 Lenha!");
+                if (my >= 206 && my < 206 + 10 * 30) {
+                    const int row = (my - 206) / 30;
+                    const int col = (mx >= 890) ? 1 : 0;
+                    const int idx = col * 10 + row;
+                    if (idx >= 0 && idx < static_cast<int>(bani::game::ItemId::Count)) {
+                        const int sp_x = (col == 0) ? 730 : 1070;
+                        if (mx >= sp_x && mx <= sp_x + 86) {
+                            const int d = ((my - 206) % 30 < 15) ? +50 : -50;
+                            st.sim->adjust_trade_desired(static_cast<bani::game::ItemId>(idx), d);
+                            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                            return true;
+                        }
+                    }
                 }
-                return true;
+            } else if (st.trade_tab == 1) { // Trade tab (side-by-side Merchant x TradingPost)
+                // Left Merchant rows (y=186 + r*28, spinner x=800..876)
+                if (mx >= 800 && mx <= 876 && my >= 186 && my < 186 + 9 * 28) {
+                    const int r = (my - 186) / 28;
+                    const int d = ((my - 186) % 28 < 14) ? +10 : -10;
+                    std::vector<int> m_items;
+                    for (int i = 0; i < static_cast<int>(bani::game::ItemId::Count); ++i) {
+                        if (st.sim->merchant_item_count(static_cast<bani::game::ItemId>(i)) > 0) m_items.push_back(i);
+                    }
+                    if (r < static_cast<int>(m_items.size())) {
+                        const int iid = m_items[static_cast<size_t>(r)];
+                        const int avail = st.sim->merchant_item_count(static_cast<bani::game::ItemId>(iid));
+                        st.trade_buy_draft[static_cast<size_t>(iid)] = std::clamp(st.trade_buy_draft[static_cast<size_t>(iid)] + d, 0, avail);
+                    } else {
+                        const int lr = r - static_cast<int>(m_items.size());
+                        if (lr >= 0 && lr < 3) {
+                            const int ld = ((my - 186) % 28 < 14) ? +1 : -1;
+                            const int avail = st.sim->merchant_livestock_count(static_cast<uint8_t>(lr));
+                            st.trade_buy_livestock_draft[static_cast<size_t>(lr)] = std::clamp(st.trade_buy_livestock_draft[static_cast<size_t>(lr)] + ld, 0, avail);
+                        }
+                    }
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+                // Right TradingPost rows (y=186 + r*28, spinner x=1144..1220)
+                if (mx >= 1144 && mx <= 1220 && my >= 186 && my < 186 + 9 * 28) {
+                    const int r = (my - 186) / 28;
+                    const int d = ((my - 186) % 28 < 14) ? +10 : -10;
+                    std::vector<int> p_items;
+                    for (int i = 0; i < static_cast<int>(bani::game::ItemId::Count); ++i) {
+                        if (st.sim->trade_post_item_count(static_cast<bani::game::ItemId>(i)) > 0) p_items.push_back(i);
+                    }
+                    if (r < static_cast<int>(p_items.size())) {
+                        const int iid = p_items[static_cast<size_t>(r)];
+                        const int avail = st.sim->trade_post_item_count(static_cast<bani::game::ItemId>(iid));
+                        st.trade_sell_draft[static_cast<size_t>(iid)] = std::clamp(st.trade_sell_draft[static_cast<size_t>(iid)] + d, 0, avail);
+                    }
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+                // Bottom [Trade] (x=556..666) [Dismiss / Summon] (x=676..796) at y=496..526
+                if (my >= 496 && my <= 526) {
+                    if (mx >= 556 && mx <= 666) {
+                        if (st.sim->execute_itemized_trade(st.trade_buy_draft, st.trade_buy_livestock_draft,
+                                                           st.trade_buy_crop_seed, st.trade_buy_orchard_seed,
+                                                           st.trade_sell_draft)) {
+                            st.trade_buy_draft.fill(0);
+                            st.trade_sell_draft.fill(0);
+                            st.trade_buy_livestock_draft.fill(0);
+                            st.trade_buy_crop_seed = -1;
+                            st.trade_buy_orchard_seed = -1;
+                            if (st.audio && st.sfx_place) st.audio->play_ui(*st.sfx_place, 0.75f);
+                            set_banner(st, "Escambo concluido no Trading Post!");
+                        } else if (st.audio && st.sfx_error) {
+                            st.audio->play_ui(*st.sfx_error, 0.65f);
+                            set_banner(st, "Total Offered precisa cobrir Total Cost!");
+                        }
+                        return true;
+                    }
+                    if (mx >= 676 && mx <= 796) {
+                        if (st.sim->trader_boat().docked) st.sim->dismiss_trader_boat();
+                        else st.sim->summon_trader_boat();
+                        if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                        return true;
+                    }
+                }
+            } else if (st.trade_tab == 2) { // Purchase tab (Auto-Purchase + priority arrows)
+                if (mx >= 680 && mx <= 940 && my >= 152 && my <= 178) {
+                    const int nxt = (static_cast<int>(st.sim->auto_purchase_mode()) + 1) % 3;
+                    st.sim->set_auto_purchase_mode(static_cast<bani::game::AutoPurchaseMode>(nxt));
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
+                if (my >= 208 && my < 208 + 10 * 30) {
+                    const size_t row = static_cast<size_t>((my - 208) / 30);
+                    if (mx >= 556 && mx <= 578) {
+                        const int dir = ((my - 208) % 30 < 15) ? -1 : +1;
+                        st.sim->move_auto_purchase_rule(row, dir);
+                        return true;
+                    }
+                    if (mx >= 1110 && mx <= 1216) {
+                        const int d = ((my - 208) % 30 < 15) ? +50 : -50;
+                        st.sim->adjust_auto_purchase_rule(row, d);
+                        return true;
+                    }
+                }
+            } else if (st.trade_tab == 3) { // Orders tab (+25% 4-col grid)
+                if (mx >= 970 && mx <= 1220 && my >= 152 && my <= 178) {
+                    const int nxt = (static_cast<int>(st.sim->order_frequency()) + 1) % 3;
+                    st.sim->set_order_frequency(static_cast<bani::game::OrderFrequency>(nxt));
+                    return true;
+                }
+                if (my >= 194 && my < 194 + 4 * 52 && mx >= 556 && mx <= 1220) {
+                    const int col = std::clamp((mx - 556) / 166, 0, 3);
+                    const int row = std::clamp((my - 194) / 52, 0, 3);
+                    st.sim->toggle_order_item(row * 4 + col);
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
             }
         }
         return true;
     }
 
-    // 3. Professions Window (2 columns x 10 rows = all 20 professions! x=22..646, y=86..450)
-    if (st.show_professions && mx >= 22 && mx <= 646 && my >= 86 && my <= 450) {
-        if (mx >= 610 && mx <= 638 && my >= 94 && my <= 122) {
+    // 3. Phase 21: Authentic Professions Window (F2 — Assigned ^v | Jobs | Locations | Goto >)
+    if (st.show_professions && mx >= 22 && mx <= 646 && my >= 86 && my <= 464) {
+        if (mx >= 618 && mx <= 642 && my >= 92 && my <= 116) {
             st.show_professions = false;
-            if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
             return true;
         }
-        if (st.sim && my >= 132) {
+        if (st.sim && my >= 138) {
             const int col = (mx >= 336) ? 1 : 0;
-            const int row = (my - 132) / 31;
+            const int row = (my - 138) / 31;
             const int job_idx = col * 10 + row;
             if (row >= 0 && row < 10 && job_idx >= 1 && job_idx < static_cast<int>(bani::game::CitizenJob::Count)) {
                 const auto job = static_cast<bani::game::CitizenJob>(job_idx);
-                const int bx_minus = col == 0 ? 250 : 562;
-                const int bx_plus  = col == 0 ? 286 : 598;
-                if (mx >= bx_minus && mx <= bx_minus + 28) {
-                    if (st.sim->adjust_profession(job, -1) && st.audio && st.sfx_click) {
-                        st.audio->play_sound(*st.sfx_click, false, 0.55f);
-                    }
-                    return true;
-                }
-                if (mx >= bx_plus && mx <= bx_plus + 28) {
-                    if (st.sim->adjust_profession(job, +1)) {
-                        if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+                const int sp_x = (col == 0) ? 182 : 494;
+                const int go_x = (col == 0) ? 298 : 610;
+                if (mx >= sp_x && mx <= sp_x + 56) {
+                    const int d = ((my - 138) % 31 < 15) ? +1 : -1;
+                    if (st.sim->adjust_profession(job, d)) {
+                        if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
                     } else if (st.audio && st.sfx_error) {
-                        st.audio->play_sound(*st.sfx_error, false, 0.55f);
+                        st.audio->play_ui(*st.sfx_error, 0.55f);
                         set_banner(st, "Sem Laborers disponiveis para " + std::string(bani::game::VillageSimulation::job_name(job)) + "!");
                     }
                     return true;
                 }
+                if (mx >= go_x && mx <= go_x + 26) {
+                    const uint32_t bid = st.sim->next_building_for_job(job, st.last_goto_bldg_id);
+                    if (bid != 0) {
+                        st.last_goto_bldg_id = bid;
+                        if (const auto* jb = st.sim->find_building_by_id(bid)) {
+                            st.cam_x = static_cast<float>(jb->tx) + 2.0f;
+                            st.cam_y = static_cast<float>(jb->ty) + 2.0f;
+                            st.inspected_building_id = bid;
+                        }
+                    }
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
             }
         }
         return true;
     }
 
-    // 4. Floating Building Inspector Window (x=668..1084, y=86..288)
-    if (st.inspected_building_id != 0 && st.sim && mx >= 668 && mx <= 1084 && my >= 86 && my <= 288) {
-        if (mx >= 1048 && mx <= 1076 && my >= 94 && my <= 122) {
-            st.inspected_building_id = 0;
-            return true;
-        }
+    // 4. Phase 21 & 24: Authentic Specialized Building Inspector Window (x=668..1120, y=86..340)
+    if (st.inspected_building_id != 0 && st.sim && mx >= 668 && mx <= 1120 && my >= 86 && my <= 340) {
         const auto* b = st.sim->find_building_by_id(st.inspected_building_id);
         if (!b) { st.inspected_building_id = 0; return true; }
-        // [Pausar/Retomar] (x=682..804, y=236..272)
-        if (mx >= 682 && mx <= 804 && my >= 236 && my <= 272) {
-            st.sim->toggle_building_pause(st.inspected_building_id);
-            if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
-            return true;
-        }
-        // [Variante / Nomades / Comercio / Limpar Praga / Upgrade] (x=814..944, y=236..272)
-        if (mx >= 814 && mx <= 944 && my >= 236 && my <= 272) {
-            if (b->infested) {
-                st.sim->clear_infestation(st.inspected_building_id);
-                if (st.audio && st.sfx_place) st.audio->play_ui(*st.sfx_place, 0.7f);
-                return true;
-            }
-            if (b->type == bani::game::BuildingType::TownHall) {
-                if (st.sim->pending_nomads() > 0) st.sim->accept_nomads();
-                else st.sim->trigger_nomads(5);
-            } else if (b->type == bani::game::BuildingType::TradingPost) {
-                st.show_trade = true;
-            } else if (b->type == bani::game::BuildingType::WoodHouse && b->complete) {
-                if (st.sim->upgrade_building(st.inspected_building_id)) {
-                    if (st.audio && st.sfx_place) st.audio->play_ui(*st.sfx_place, 0.75f);
-                    set_banner(st, "Upgrade iniciado: Wood House -> Stone House!");
-                } else {
-                    if (st.audio && st.sfx_error) st.audio->play_ui(*st.sfx_error, 0.65f);
-                    set_banner(st, "Recursos insuficientes para Upgrade para Stone House!");
+        // Header buttons: [X] (1094..1114), [Pin] (1070..1090), [Target] (1046..1066), [Cycle] (1022..1042)
+        if (my >= 92 && my <= 114) {
+            if (mx >= 1094 && mx <= 1116) { st.inspected_building_id = 0; st.show_bldg_cycle = false; return true; }
+            if (mx >= 1046 && mx <= 1066) { st.cam_x = static_cast<float>(b->tx) + 2.0f; st.cam_y = static_cast<float>(b->ty) + 2.0f; return true; }
+            if (mx >= 1022 && mx <= 1042) { st.show_bldg_cycle = !st.show_bldg_cycle; return true; }
+            // Per-building worker spinner [X of Y ^v] (x=882..954) & Global profession spinner (x=960..1014)
+            const auto job = b->complete ? bani::game::VillageSimulation::building_job(b->type) : bani::game::CitizenJob::Builder;
+            if (job != bani::game::CitizenJob::Laborer) {
+                if (mx >= 882 && mx <= 954) {
+                    const int d = (my < 103) ? +1 : -1;
+                    st.sim->adjust_building_workers(b->id, d);
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
                 }
-                return true;
-            } else {
-                st.sim->cycle_building_variant(st.inspected_building_id);
+                if (mx >= 960 && mx <= 1014) {
+                    const int d = (my < 103) ? +1 : -1;
+                    st.sim->adjust_profession(job, d);
+                    if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                    return true;
+                }
             }
-            if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
+        }
+        // Incomplete Build Site (Capturar21.PNG): bottom-right [||] Pause (1080..1108, y=248..274) + [Cancel] (682..780, y=284..312)
+        if (!b->complete) {
+            if (mx >= 1078 && mx <= 1108 && my >= 248 && my <= 276) {
+                st.sim->toggle_building_pause(b->id);
+                return true;
+            }
+            if (mx >= 682 && mx <= 786 && my >= 286 && my <= 316) {
+                st.sim->demolish_building(b->id);
+                st.inspected_building_id = 0;
+                return true;
+            }
             return true;
         }
-        // [Demolir] (x=954..1070, y=236..272)
-        if (mx >= 954 && mx <= 1070 && my >= 236 && my <= 272) {
-            if (st.sim->mark_building_demolish(st.inspected_building_id)) {
-                if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.65f);
+        // Completed Pasture (Capturar20.PNG): 4 big buttons at y=126..202: [Select], [Empty], [Split], [Work] + slider y=214..234
+        if (b->type == bani::game::BuildingType::Pasture) {
+            if (my >= 126 && my <= 202) {
+                if (mx >= 682 && mx <= 780) { // Select species (only when empty)
+                    const int8_t next_sp = static_cast<int8_t>((b->pasture_species + 1) % 3);
+                    st.sim->select_pasture_species(b->id, next_sp);
+                    return true;
+                }
+                if (mx >= 788 && mx <= 886) { st.sim->empty_pasture(b->id); return true; }
+                if (mx >= 894 && mx <= 992) { st.sim->split_pasture(b->id); return true; }
+                if (mx >= 1000 && mx <= 1098) { st.sim->toggle_building_pause(b->id); return true; }
             }
+            if (my >= 210 && my <= 238 && mx >= 682 && mx <= 1098) {
+                const int area = st.sim->building_width(*b) * st.sim->building_height(*b);
+                const int cap = std::max(4, area / 12);
+                const float t = std::clamp(static_cast<float>(mx - 682) / 416.0f, 0.0f, 1.0f);
+                st.sim->set_pasture_limit(b->id, std::max(1, static_cast<int>(std::round(t * static_cast<float>(cap)))));
+                return true;
+            }
+            if (my >= 248 && my <= 274 && mx >= 960 && mx <= 1080) {
+                const int d = (my < 261) ? +100 : -100;
+                st.sim->adjust_category_limit(bani::game::ResourceCategory::Food, d);
+                return true;
+            }
+        } else if (b->type == bani::game::BuildingType::CropField || b->type == bani::game::BuildingType::Orchard) {
+            if (my >= 126 && my <= 202) {
+                if (mx >= 682 && mx <= 780) { st.sim->cycle_building_variant(b->id); return true; } // Select
+                if (mx >= 788 && mx <= 886) { st.sim->harvest_now(b->id); return true; } // Harvest
+                if (mx >= 894 && mx <= 992) { st.sim->toggle_building_pause(b->id); return true; } // Work
+                if (b->type == bani::game::BuildingType::Orchard && mx >= 1000 && mx <= 1098) { st.sim->cut_orchard(b->id); return true; } // Cut
+            }
+            if (my >= 248 && my <= 274 && mx >= 960 && mx <= 1080) {
+                const int d = (my < 261) ? +100 : -100;
+                st.sim->adjust_category_limit(bani::game::ResourceCategory::Food, d);
+                return true;
+            }
+        } else if (b->type == bani::game::BuildingType::WoodHouse || b->type == bani::game::BuildingType::StoneHouse || b->type == bani::game::BuildingType::Hostel) {
+            if (my >= 122 && my <= 148) {
+                if (mx >= 680 && mx <= 790) { st.residence_tab = 0; return true; }
+                if (mx >= 796 && mx <= 906) { st.residence_tab = 1; return true; }
+                if (b->type == bani::game::BuildingType::WoodHouse && mx >= 960 && mx <= 1104) {
+                    st.sim->upgrade_building(b->id);
+                    return true;
+                }
+            }
+        } else if (b->type == bani::game::BuildingType::TradingPost) {
+            st.show_trade = true;
+            return true;
+        } else if (b->type == bani::game::BuildingType::TownHall) {
+            st.show_townhall = true;
+            return true;
+        } else if (b->type == bani::game::BuildingType::Market) {
+            if (mx >= 1000 && mx <= 1104 && my >= 122 && my <= 150) { st.sim->toggle_building_pause(b->id); return true; }
+        } else {
+            // Standard Work / ConsumeProduce / Quarry / Mine / Hospital
+            if (mx >= 682 && mx <= 770 && my >= 126 && my <= 204) { st.sim->toggle_building_pause(b->id); return true; }
+            if (mx >= 780 && mx <= 884 && my >= 126 && my <= 154) { st.show_bldg_inventory = !st.show_bldg_inventory; return true; }
+            if (mx >= 780 && mx <= 1098 && my >= 214 && my <= 242) { st.sim->cycle_building_variant(b->id); return true; } // Product
+        }
+        // Bottom-right [Demolish] (x=996..1104, y=296..324)
+        if (mx >= 996 && mx <= 1104 && my >= 296 && my <= 324) {
+            st.sim->mark_building_demolish(b->id);
             return true;
         }
         return true;
     }
 
-    // 5. Floating Citizen Inspector Window (x=668..1084, y=86..288)
-    if (st.inspected_citizen_id != 0 && st.sim && mx >= 668 && mx <= 1084 && my >= 86 && my <= 288) {
-        if (mx >= 1048 && mx <= 1076 && my >= 94 && my <= 122) {
-            st.inspected_citizen_id = 0;
-            st.follow_citizen_id = 0;
-            return true;
-        }
-        // [Seguir Camera] toggle (x=682..868, y=236..272)
-        if (mx >= 682 && mx <= 868 && my >= 236 && my <= 272) {
-            st.follow_citizen_id = (st.follow_citizen_id == st.inspected_citizen_id) ? 0 : st.inspected_citizen_id;
-            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
-            set_banner(st, st.follow_citizen_id ? "Camera seguindo cidadao! (WASD cancela)" : "Camera livre.");
-            return true;
-        }
-        // [Ir p/ Casa] button (x=880..1070, y=236..272)
-        if (mx >= 880 && mx <= 1070 && my >= 236 && my <= 272) {
-            if (const auto* ci = st.sim->find_citizen_by_id(st.inspected_citizen_id)) {
-                if (ci->home_id != 0) {
-                    if (const auto* hb = st.sim->find_building_by_id(ci->home_id)) {
-                        st.follow_citizen_id = 0;
-                        st.cam_x = static_cast<float>(hb->tx) + 2.0f;
-                        st.cam_y = static_cast<float>(hb->ty) + 2.0f;
-                        st.inspected_citizen_id = 0;
-                        st.inspected_building_id = hb->id;
-                    }
+    // 5. Phase 24: Authentic 2-Tab Citizen Inspector (Capturar23.PNG — x=668..1100, y=86..316)
+    if (st.inspected_citizen_id != 0 && st.sim && mx >= 668 && mx <= 1100 && my >= 86 && my <= 316) {
+        const auto* ci = st.sim->find_citizen_by_id(st.inspected_citizen_id);
+        if (!ci) { st.inspected_citizen_id = 0; st.follow_citizen_id = 0; return true; }
+        // Header buttons: [Home] (974..996) [Workplace] (998..1020) [Target] (1022..1044) [Pin] (1046..1068) [X] (1072..1094)
+        if (my >= 92 && my <= 114) {
+            if (mx >= 1072 && mx <= 1096) { st.inspected_citizen_id = 0; st.follow_citizen_id = 0; return true; }
+            if (mx >= 1022 && mx <= 1044) { st.cam_x = ci->pos.x; st.cam_y = ci->pos.y; return true; }
+            if (mx >= 974 && mx <= 996 && ci->home_id != 0) {
+                if (const auto* hb = st.sim->find_building_by_id(ci->home_id)) {
+                    st.follow_citizen_id = 0; st.cam_x = static_cast<float>(hb->tx) + 2.0f; st.cam_y = static_cast<float>(hb->ty) + 2.0f;
+                    st.inspected_citizen_id = 0; st.inspected_building_id = hb->id;
                 }
+                return true;
             }
-            return true;
+            if (mx >= 998 && mx <= 1020 && ci->workplace_id != 0) {
+                if (const auto* wb = st.sim->find_building_by_id(ci->workplace_id)) {
+                    st.follow_citizen_id = 0; st.cam_x = static_cast<float>(wb->tx) + 2.0f; st.cam_y = static_cast<float>(wb->ty) + 2.0f;
+                    st.inspected_citizen_id = 0; st.inspected_building_id = wb->id;
+                }
+                return true;
+            }
+        }
+        // Tabs: Details (680..768) | Inventory (772..868) + [Follow] (996..1088) at y=122..148
+        if (my >= 122 && my <= 148) {
+            if (mx >= 680 && mx <= 768) { st.citizen_tab = 0; return true; }
+            if (mx >= 772 && mx <= 868) { st.citizen_tab = 1; return true; }
+            if (mx >= 996 && mx <= 1088) {
+                st.follow_citizen_id = (st.follow_citizen_id == ci->id) ? 0 : ci->id;
+                if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+                return true;
+            }
         }
         return true;
     }
@@ -3194,120 +3434,321 @@ int main(int argc, char** argv) {
         if (st.inspected_building_id != 0 && !st.show_menu) {
             if (const auto* ib = sim.find_building_by_id(st.inspected_building_id)) {
                 const auto& isp = sim.spec(ib->type);
-                chrome.draw_window(renderer, font_md, tex_font_md, 668.0f, 86.0f, 416.0f, 202.0f,
-                                   std::string(isp.name) + " (#" + std::to_string(ib->id) + ")",
-                                   false, true, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
+                const float mx_f = static_cast<float>(st.mouse_x);
+                const float my_f = static_cast<float>(st.mouse_y);
+                chrome.draw_window(renderer, font_md, tex_font_md, 668.0f, 86.0f, 452.0f, 254.0f,
+                                   isp.name, false, true, mx_f, my_f);
 
-                const std::string st_line = ib->marked_for_demolish ? "Status: DEMOLINDO..."
-                    : (ib->infested ? "Status: INFESTADO (PRAGA!)"
-                    : (ib->complete
-                        ? (ib->work_paused ? "Status: PAUSADO" : (ib->high_priority ? "Status: Ativo [PRIORIDADE]" : "Status: Ativo"))
-                        : (ib->needs_resources()
-                            ? ("Entregando: L " + std::to_string(ib->delivered_logs) + "/" + std::to_string(ib->cost_logs) +
-                               " S " + std::to_string(ib->delivered_stone) + "/" + std::to_string(ib->cost_stone) +
-                               " I " + std::to_string(ib->delivered_iron) + "/" + std::to_string(ib->cost_iron))
-                            : ("Em obra: " + std::to_string(static_cast<int>(100.0f * ib->build_progress / std::max(0.1f, isp.work_required))) + "%"))));
-                // Phase 19: Authentic Banished 9-Slice Building Inspector (Build / Residence / Work / Crop / Pasture / Storage)
+                // Universal Header Controls: [X of Y ^v] [Global ^v] [Cycle] [Target]
+                const auto bjob = ib->complete ? bani::game::VillageSimulation::building_job(ib->type)
+                                               : bani::game::CitizenJob::Builder;
+                static const char* PROF_ICONS_HDR[static_cast<size_t>(bani::game::CitizenJob::Count)] = {
+                    "ProfessionLaborer", "ProfessionBuilder", "ProfessionCutter", "ProfessionGatherer",
+                    "ProfessionForester", "ProfessionToolMaker", "ProfessionFisherman", "ProfessionTailor",
+                    "ProfessionFarmer", "ProfessionPriest", "ProfessionTeacher", "ProfessionHerbalist",
+                    "ProfessionDoctor", "ProfessionHerdsman", "ProfessionTrader", "ProfessionHunter",
+                    "ProfessionBrewer", "ProfessionMiner", "ProfessionStoneCutter", "ProfessionVendor",
+                };
+                if (bjob != bani::game::CitizenJob::Laborer) {
+                    const std::string wtxt = std::to_string(ib->assigned_workers) + " of " + std::to_string(ib->target_workers);
+                    chrome.draw_icon(renderer, PROF_ICONS_HDR[static_cast<size_t>(bjob)], 864.0f, 94.0f, 16.0f);
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 882.0f, 92.0f, 72.0f, 20.0f, wtxt, mx_f, my_f);
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 960.0f, 92.0f, 54.0f, 20.0f,
+                                        std::to_string(sim.profession_count(bjob)), mx_f, my_f);
+                }
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 1022.0f, 92.0f, 20.0f, 20.0f, "C",
+                                   st.show_bldg_cycle ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 0.85f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 1046.0f, 92.0f, 20.0f, 20.0f, "O",
+                                   bani::video::ButtonState::Normal, 0.85f);
+
                 if (!ib->complete) {
-                    // Progress bar (Dialog\Build_progress)
-                    const float pct = std::clamp(ib->build_progress / std::max(0.1f, isp.work_required), 0.0f, 1.0f);
-                    chrome.draw_panel(renderer, 682.0f, 120.0f, 388.0f, 16.0f, bani::video::PanelStyle::Sunken);
-                    renderer.draw_rect(685.0f, 123.0f, 382.0f * pct, 10.0f, {0.72f, 0.58f, 0.22f, 0.95f});
-                }
-                renderer.draw_text(font_sm, tex_font_sm, st_line, 682.0f, 140.0f, 1.0f,
-                                   ib->infested ? bani::video::Color4{1.0f, 0.45f, 0.35f, 1.0f}
-                                                : bani::video::Color4{0.92f, 0.95f, 0.88f, 1.0f});
+                    // Phase 21: Authentic Dialog\Build 5-Card Layout (Capturar21.PNG)
+                    struct BuildCard { const char* icon; const char* lbl; std::string count; bool used; };
+                    std::vector<BuildCard> cards;
+                    if (ib->clear_total > 0) {
+                        cards.push_back({"BuildForester", "Remove", std::to_string(ib->clear_done) + " of " + std::to_string(ib->clear_total), true});
+                    }
+                    if (ib->cost_logs > 0) {
+                        cards.push_back({"LogSmall", "Log", std::to_string(ib->delivered_logs) + " of " + std::to_string(ib->cost_logs), true});
+                    }
+                    if (ib->cost_stone > 0) {
+                        cards.push_back({"StoneSmall", "Stone", std::to_string(ib->delivered_stone) + " of " + std::to_string(ib->cost_stone), true});
+                    }
+                    if (ib->cost_iron > 0) {
+                        cards.push_back({"IronSmall", "Iron", std::to_string(ib->delivered_iron) + " of " + std::to_string(ib->cost_iron), true});
+                    }
+                    const int work_done = static_cast<int>(std::round(ib->build_progress));
+                    const int work_tot = std::max(1, static_cast<int>(std::round(isp.work_required)));
+                    cards.push_back({"ProfessionBuilder", "Build", std::to_string(work_done) + " of " + std::to_string(work_tot), true});
+                    while (cards.size() < 5) cards.push_back({"", "", "", false});
 
-                std::string extra = "Pegada: " + std::to_string(sim.building_width(*ib)) + "x" + std::to_string(sim.building_height(*ib));
-                if (isp.max_workers > 0 && ib->complete) {
-                    extra = "Trabalhadores: " + std::to_string(ib->target_workers) + "/" + std::to_string(isp.max_workers) +
-                            " | Safra: " + std::to_string(ib->season_produced) + " (Ant: " + std::to_string(ib->prev_year_produced) + ")";
-                }
-                if (ib->type == bani::game::BuildingType::WoodHouse || ib->type == bani::game::BuildingType::StoneHouse || ib->type == bani::game::BuildingType::Hostel) {
-                    int occ = 0;
-                    for (const auto& c : sim.citizens()) if (c.home_id == ib->id) ++occ;
-                    extra = "Moradores: " + std::to_string(occ) + "/" + std::to_string(isp.housing_capacity) +
-                            " | Comida: " + std::to_string(ib->local_food) + " | Lenha: " + std::to_string(ib->local_fuel);
-                } else if (ib->type == bani::game::BuildingType::Cemetery) extra = "Sepulturas: " + std::to_string(ib->graves_used) + "/" + std::to_string(std::max(4, (sim.building_width(*ib) - 2) * (sim.building_height(*ib) - 2)));
-                else if (ib->type == bani::game::BuildingType::TownHall) extra = "Nomades: " + std::to_string(sim.pending_nomads()) + " | Dieta: " + std::to_string(sim.diet_variety_count()) + "/4";
-                else if (ib->type == bani::game::BuildingType::IronMine) extra = std::string("Extracao: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Carvao") + " | Rest: " + (sim.unlimited_mines() || ib->remaining_yield < 0 ? std::string("Ilim.") : std::to_string(ib->remaining_yield));
-                else if (ib->type == bani::game::BuildingType::Quarry) extra = "Pedreira | Restante: " + (sim.unlimited_mines() || ib->remaining_yield < 0 ? std::string("Ilimitado") : std::to_string(ib->remaining_yield));
-                else if (ib->type == bani::game::BuildingType::CropField) extra = std::string("Cultura: ") + bani::game::VillageSimulation::crop_name(ib->variant) + " (" + std::to_string(static_cast<int>(ib->crop_growth * 100.0f)) + "%)";
-                else if (ib->type == bani::game::BuildingType::Orchard) extra = std::string("Pomar: ") + bani::game::VillageSimulation::orchard_name(ib->variant) + " (" + std::to_string(static_cast<int>(ib->crop_growth * 100.0f)) + "%)";
-                else if (ib->type == bani::game::BuildingType::Blacksmith) extra = std::string("Ferram.: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Aco (2x)") + " (" + std::to_string(res.iron_tools) + "/" + std::to_string(res.steel_tools) + ")";
-                else if (ib->type == bani::game::BuildingType::Tailor) {
-                    static const char* CT[3] = {"Couro", "La", "Quente (2x)"};
-                    extra = std::string("Casacos: ") + CT[ib->variant % 3] + " (Q:" + std::to_string(res.warm_coats) + ")";
+                    for (size_t c = 0; c < 5; ++c) {
+                        const float cx = 682.0f + static_cast<float>(c) * 86.0f;
+                        if (cards[c].used) {
+                            chrome.draw_icon_button(renderer, font_sm, tex_font_sm, cx, 126.0f, 80.0f, 82.0f,
+                                                    cards[c].icon, cards[c].lbl, bani::video::ButtonState::Normal);
+                            chrome.draw_panel(renderer, cx, 212.0f, 80.0f, 22.0f, bani::video::PanelStyle::Sunken);
+                            renderer.draw_text(font_sm, tex_font_sm, cards[c].count, cx + 6.0f, 216.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                        } else {
+                            chrome.draw_panel(renderer, cx, 126.0f, 80.0f, 82.0f, bani::video::PanelStyle::Sunken);
+                            chrome.draw_panel(renderer, cx, 212.0f, 80.0f, 22.0f, bani::video::PanelStyle::Sunken);
+                        }
+                    }
+                    const float total_work = static_cast<float>(ib->clear_total + ib->cost_logs + ib->cost_stone + ib->cost_iron + work_tot);
+                    const float total_done = static_cast<float>(ib->clear_done + ib->delivered_logs + ib->delivered_stone + ib->delivered_iron + work_done);
+                    const float pct = (total_work > 0.0f) ? (total_done / total_work) : 0.0f;
+                    chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 682.0f, 248.0f, 388.0f, 26.0f, pct,
+                                             std::to_string(static_cast<int>(pct * 100.0f)) + "% complete");
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 1078.0f, 248.0f, 30.0f, 26.0f,
+                                       ib->work_paused ? ">" : "||",
+                                       ib->work_paused ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 682.0f, 286.0f, 104.0f, 28.0f, "Cancel",
+                                       bani::video::ButtonState::Normal, 1.0f);
+                } else if (ib->type == bani::game::BuildingType::StorageBarn || ib->type == bani::game::BuildingType::StorageYard ||
+                           ib->type == bani::game::BuildingType::StorageCart || ib->type == bani::game::BuildingType::Market) {
+                    // Phase 24: Authentic 3-Column Itemized Storage + % full bar (Capturar8, 9, 19)
+                    chrome.draw_tab(renderer, font_sm, tex_font_sm, 680.0f, 120.0f, 94.0f, 26.0f, "ToolStorage", "Inventory", true, false);
+                    const float bar_w = (ib->type == bani::game::BuildingType::Market) ? 210.0f : 316.0f;
+                    chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 782.0f, 122.0f, bar_w, 22.0f, ib->storage_fill_ratio(),
+                                             std::to_string(static_cast<int>(ib->storage_fill_ratio() * 100.0f)) + "% full");
+                    if (ib->type == bani::game::BuildingType::Market) {
+                        chrome.draw_button(renderer, font_sm, tex_font_sm, 1000.0f, 120.0f, 104.0f, 26.0f,
+                                           ib->work_paused ? "Paused" : "Work",
+                                           ib->work_paused ? bani::video::ButtonState::Normal : bani::video::ButtonState::Pressed, 1.0f);
+                    }
+                    chrome.draw_panel(renderer, 680.0f, 148.0f, 426.0f, 142.0f, bani::video::PanelStyle::Sunken);
+                    int shown = 0;
+                    for (size_t ii = 0; ii < static_cast<size_t>(bani::game::ItemId::Count) && shown < 18; ++ii) {
+                        if (ib->inventory[ii] <= 0) continue;
+                        const auto& info = bani::game::VillageSimulation::item_info(static_cast<bani::game::ItemId>(ii));
+                        const int col = shown % 3;
+                        const int row = shown / 3;
+                        const float ix = 686.0f + static_cast<float>(col) * 138.0f;
+                        const float iy = 154.0f + static_cast<float>(row) * 22.0f;
+                        chrome.draw_icon(renderer, info.icon_sprite, ix, iy + 2.0f, 16.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, info.name, ix + 20.0f, iy + 2.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(ib->inventory[ii]), ix + 98.0f, iy + 2.0f, 1.0f, {0.96f, 0.92f, 0.72f, 1.0f});
+                        ++shown;
+                    }
+                    if (shown == 0) {
+                        renderer.draw_text(font_sm, tex_font_sm, "(Vazio)", 860.0f, 208.0f, 1.0f, {0.68f, 0.68f, 0.65f, 1.0f});
+                    }
                 } else if (ib->type == bani::game::BuildingType::Pasture) {
-                    static const char* SP[3] = {"Vacas", "Ovelhas", "Galinhas"};
-                    extra = std::string("Rebanho: ") + SP[ib->variant % 3] + " " + std::to_string(sim.pasture_animal_count(ib->id)) + "/" + std::to_string(ib->pasture_max_animals);
+                    // Phase 24: Authentic Pasture Dialog (Capturar20.PNG)
+                    static const char* SP_NAMES[3] = {"Cattle", "Sheep", "Chickens"};
+                    const int cnt = sim.pasture_animal_count(ib->id);
+                    const std::string sp_lbl = (ib->pasture_species >= 0) ? SP_NAMES[ib->pasture_species % 3] : "Select";
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 682.0f, 126.0f, 98.0f, 76.0f, "ProfessionHerdsman", sp_lbl,
+                                            cnt > 0 ? bani::video::ButtonState::Disabled : bani::video::ButtonState::Normal);
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 788.0f, 126.0f, 98.0f, 76.0f, "ToolRemove", "Empty",
+                                            cnt == 0 ? bani::video::ButtonState::Disabled : bani::video::ButtonState::Normal);
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 894.0f, 126.0f, 98.0f, 76.0f, "BuildPasture", "Split",
+                                            cnt < 2 ? bani::video::ButtonState::Disabled : bani::video::ButtonState::Normal);
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 1000.0f, 126.0f, 98.0f, 76.0f, "ProfessionHerdsman", "Work",
+                                            ib->work_paused ? bani::video::ButtonState::Normal : bani::video::ButtonState::Pressed);
+                    const int cap = std::max(4, (sim.building_width(*ib) * sim.building_height(*ib)) / 12);
+                    const float ratio = static_cast<float>(ib->pasture_max_animals) / static_cast<float>(cap);
+                    chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 682.0f, 212.0f, 416.0f, 22.0f, ratio,
+                                             std::to_string(cnt) + " of " + std::to_string(ib->pasture_max_animals) + " (Max " + std::to_string(cap) + ")");
+                    chrome.draw_icon(renderer, "FoodSmall", 682.0f, 250.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, "Food Limit", 706.0f, 252.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 960.0f, 248.0f, 120.0f, 24.0f,
+                                        std::to_string(sim.limits().food), mx_f, my_f);
+                } else if (ib->type == bani::game::BuildingType::CropField || ib->type == bani::game::BuildingType::Orchard) {
+                    // Phase 24: Authentic Crop Field / Orchard Dialog (Capturar15.PNG & orig_bldg_orchard.png)
+                    const std::string c_lbl = (ib->type == bani::game::BuildingType::Orchard)
+                        ? bani::game::VillageSimulation::orchard_name(ib->variant)
+                        : bani::game::VillageSimulation::crop_name(ib->variant);
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 682.0f, 126.0f, 98.0f, 76.0f, "BuildField", c_lbl, bani::video::ButtonState::Normal);
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 788.0f, 126.0f, 98.0f, 76.0f, "ProfessionFarmer", "Harvest",
+                                            ib->crop_growth < 0.1f ? bani::video::ButtonState::Disabled : bani::video::ButtonState::Normal);
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 894.0f, 126.0f, 98.0f, 76.0f, "ProfessionFarmer", "Work",
+                                            ib->work_paused ? bani::video::ButtonState::Normal : bani::video::ButtonState::Pressed);
+                    if (ib->type == bani::game::BuildingType::Orchard) {
+                        chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 1000.0f, 126.0f, 98.0f, 76.0f, "BuildForester", "Cut", bani::video::ButtonState::Normal);
+                    }
+                    chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 682.0f, 212.0f, 416.0f, 22.0f, ib->crop_growth,
+                                             std::to_string(static_cast<int>(ib->crop_growth * 100.0f)) + "% yield");
+                    chrome.draw_icon(renderer, "FoodSmall", 682.0f, 250.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, "Food Limit", 706.0f, 252.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 960.0f, 248.0f, 120.0f, 24.0f,
+                                        std::to_string(sim.limits().food), mx_f, my_f);
+                } else if (ib->type == bani::game::BuildingType::WoodHouse || ib->type == bani::game::BuildingType::StoneHouse || ib->type == bani::game::BuildingType::Hostel) {
+                    // Phase 24: Authentic 2-Tab Residence Dialog (Occupants | Inventory + Upgrade)
+                    chrome.draw_tab(renderer, font_sm, tex_font_sm, 680.0f, 122.0f, 110.0f, 26.0f, "ProfessionLaborer", "Occupants", st.residence_tab == 0, false);
+                    chrome.draw_tab(renderer, font_sm, tex_font_sm, 796.0f, 122.0f, 110.0f, 26.0f, "ToolStorage", "Inventory", st.residence_tab == 1, false);
+                    if (ib->type == bani::game::BuildingType::WoodHouse) {
+                        chrome.draw_button(renderer, font_sm, tex_font_sm, 960.0f, 122.0f, 144.0f, 26.0f, "Upgrade -> Stone", bani::video::ButtonState::Normal, 1.0f);
+                    }
+                    chrome.draw_panel(renderer, 680.0f, 150.0f, 426.0f, 140.0f, bani::video::PanelStyle::Sunken);
+                    if (st.residence_tab == 0) {
+                        int row = 0;
+                        for (const auto& c : sim.citizens()) {
+                            if (c.home_id != ib->id || row >= 6) continue;
+                            const float ry = 156.0f + static_cast<float>(row) * 22.0f;
+                            renderer.draw_text(font_sm, tex_font_sm, c.name + (c.is_female ? " (F)" : " (M)"), 690.0f, ry, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                            renderer.draw_text(font_sm, tex_font_sm, "Age " + std::to_string(static_cast<int>(c.age)), 830.0f, ry, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                            renderer.draw_text(font_sm, tex_font_sm, bani::game::VillageSimulation::job_name(c.job), 920.0f, ry, 1.0f, {0.94f, 0.88f, 0.64f, 1.0f});
+                            ++row;
+                        }
+                    } else {
+                        chrome.draw_icon(renderer, "FoodSmall", 692.0f, 162.0f, 18.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, "Food: " + std::to_string(ib->local_food), 716.0f, 164.0f, 1.0f, {0.92f, 0.94f, 0.88f, 1.0f});
+                        chrome.draw_icon(renderer, "FirewoodSmall", 692.0f, 192.0f, 18.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, "Firewood: " + std::to_string(ib->local_fuel), 716.0f, 194.0f, 1.0f, {0.92f, 0.94f, 0.88f, 1.0f});
+                    }
+                } else {
+                    // Phase 24: Work / ConsumeProduce / Quarry / Mine / Hospital (Capturar10, 22, orig_bldg_center_bottom)
+                    chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 682.0f, 126.0f, 88.0f, 78.0f,
+                                            PROF_ICONS_HDR[static_cast<size_t>(bjob)], "Work",
+                                            ib->work_paused ? bani::video::ButtonState::Normal : bani::video::ButtonState::Pressed);
+                    if (ib->type == bani::game::BuildingType::Quarry || ib->type == bani::game::BuildingType::IronMine) {
+                        const float rem_r = (sim.unlimited_mines() || ib->remaining_yield < 0) ? 1.0f
+                                          : static_cast<float>(ib->remaining_yield) / static_cast<float>(std::max(1, ib->initial_yield));
+                        chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 782.0f, 128.0f, 322.0f, 24.0f, rem_r,
+                                                 (sim.unlimited_mines() || ib->remaining_yield < 0)
+                                                     ? "Unlimited"
+                                                     : (std::to_string(static_cast<int>(rem_r * 100.0f)) + "% remaining"));
+                        const auto lcat = (ib->type == bani::game::BuildingType::Quarry) ? bani::game::ResourceCategory::Stone
+                                        : ((ib->variant % 2 == 0) ? bani::game::ResourceCategory::Iron : bani::game::ResourceCategory::Coal);
+                        chrome.draw_icon(renderer, bani::game::VillageSimulation::category_icon(lcat), 782.0f, 166.0f, 18.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, std::string(bani::game::VillageSimulation::category_name(lcat)) + " Limit", 806.0f, 168.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                        chrome.draw_spinner(renderer, font_sm, tex_font_sm, 974.0f, 164.0f, 128.0f, 24.0f,
+                                            std::to_string(sim.category_limit(lcat)), mx_f, my_f);
+                    } else if (ib->type == bani::game::BuildingType::Hospital) {
+                        chrome.draw_panel(renderer, 782.0f, 126.0f, 322.0f, 78.0f, bani::video::PanelStyle::Sunken);
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.sick_count()) + " patients", 794.0f, 138.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    } else if (ib->type == bani::game::BuildingType::SchoolHouse) {
+                        chrome.draw_panel(renderer, 782.0f, 126.0f, 322.0f, 78.0f, bani::video::PanelStyle::Sunken);
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.student_count()) + " students", 794.0f, 138.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    } else {
+                        chrome.draw_button(renderer, font_sm, tex_font_sm, 780.0f, 126.0f, 104.0f, 26.0f, "Inventory",
+                                           st.show_bldg_inventory ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
+                        const auto lcat = (ib->type == bani::game::BuildingType::CutterYard) ? bani::game::ResourceCategory::Fuel
+                                        : (ib->type == bani::game::BuildingType::Blacksmith) ? bani::game::ResourceCategory::Tools
+                                        : (ib->type == bani::game::BuildingType::Tailor) ? bani::game::ResourceCategory::Clothes
+                                        : (ib->type == bani::game::BuildingType::ForesterLodge) ? bani::game::ResourceCategory::Logs
+                                        : (ib->type == bani::game::BuildingType::Herbalist) ? bani::game::ResourceCategory::Herbs
+                                        : (ib->type == bani::game::BuildingType::Tavern) ? bani::game::ResourceCategory::Alcohol
+                                        : bani::game::ResourceCategory::Food;
+                        chrome.draw_icon(renderer, bani::game::VillageSimulation::category_icon(lcat), 892.0f, 130.0f, 18.0f);
+                        chrome.draw_spinner(renderer, font_sm, tex_font_sm, 916.0f, 126.0f, 188.0f, 26.0f,
+                                            std::string(bani::game::VillageSimulation::category_name(lcat)) + ": " + std::to_string(sim.category_limit(lcat)), mx_f, my_f);
+                        if (st.show_bldg_inventory) {
+                            chrome.draw_panel(renderer, 780.0f, 158.0f, 324.0f, 48.0f, bani::video::PanelStyle::Sunken);
+                            renderer.draw_text(font_sm, tex_font_sm, "Logs: " + std::to_string(res.logs) + "  Iron: " + std::to_string(res.iron) + "  Coal: " + std::to_string(res.coal),
+                                               790.0f, 174.0f, 1.0f, {0.88f, 0.90f, 0.86f, 1.0f});
+                        }
+                        if (ib->type == bani::game::BuildingType::Blacksmith || ib->type == bani::game::BuildingType::Tailor) {
+                            const std::string prod = (ib->type == bani::game::BuildingType::Blacksmith)
+                                ? ((ib->variant % 2 == 0) ? "Product: Iron Tool [Log + Iron]" : "Product: Steel Tool [Log + Iron + Coal]")
+                                : ((ib->variant % 3 == 0) ? "Product: Hide Coat [Leather]" : (ib->variant % 3 == 1 ? "Product: Wool Coat [Wool]" : "Product: Warm Coat [Leather + Wool]"));
+                            chrome.draw_button(renderer, font_sm, tex_font_sm, 780.0f, 214.0f, 324.0f, 28.0f, prod, bani::video::ButtonState::Normal, 1.0f);
+                        }
+                    }
                 }
-                renderer.draw_text(font_sm, tex_font_sm, extra, 682.0f, 168.0f, 1.0f, {0.90f, 0.91f, 0.88f, 1.0f});
-                std::string inv_line = "Dieta:" + std::to_string(sim.diet_variety_count()) + "/4  Aco:" + std::to_string(res.steel_tools) + "  Warm:" + std::to_string(res.warm_coats);
-                if (ib->local_food > 0 || ib->local_fuel > 0 || ib->local_goods > 0) {
-                    inv_line = "Local -> Comida:" + std::to_string(ib->local_food) + " Lenha:" + std::to_string(ib->local_fuel) + " Bens:" + std::to_string(ib->local_goods);
+                if (ib->complete) {
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 996.0f, 296.0f, 108.0f, 28.0f,
+                                       ib->marked_for_demolish ? "Canceling..." : "Demolish", bani::video::ButtonState::Normal, 1.0f);
                 }
-                renderer.draw_text(font_sm, tex_font_sm, inv_line, 682.0f, 196.0f, 1.0f, {0.82f, 0.88f, 0.90f, 1.0f});
-
-                chrome.draw_button(renderer, font_sm, tex_font_sm, 682.0f, 236.0f, 122.0f, 34.0f,
-                                   ib->work_paused ? "Retomar" : "Pausar",
-                                   ib->work_paused ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
-
-                const char* mid_lbl = ib->infested ? "Limpar Praga"
-                    : (ib->type == bani::game::BuildingType::TownHall
-                        ? (sim.pending_nomads() > 0 ? "Aceitar Nom." : "Chamar Nom.")
-                        : (ib->type == bani::game::BuildingType::TradingPost ? "Comercio"
-                           : ((ib->type == bani::game::BuildingType::WoodHouse && ib->complete) ? "Upgr. Pedra" : "Variante")));
-                chrome.draw_button(renderer, font_sm, tex_font_sm, 814.0f, 236.0f, 130.0f, 34.0f, mid_lbl, bani::video::ButtonState::Normal, 1.0f);
-                chrome.draw_button(renderer, font_sm, tex_font_sm, 954.0f, 236.0f, 116.0f, 34.0f,
-                                   ib->complete ? "Demolir" : "Cancelar", bani::video::ButtonState::Normal, 1.0f);
+                // Cycle (Production Summary) popup right below Building window
+                if (st.show_bldg_cycle) {
+                    chrome.draw_panel(renderer, 668.0f, 344.0f, 452.0f, 64.0f, bani::video::PanelStyle::Dialog);
+                    renderer.draw_text(font_sm, tex_font_sm, "Production Summary (" + std::string(isp.name) + ")", 682.0f, 352.0f, 1.0f, {0.98f, 0.90f, 0.62f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Current Season: " + std::to_string(ib->season_produced) +
+                                       "    |    Previous Year: " + std::to_string(ib->prev_year_produced),
+                                       682.0f, 376.0f, 1.0f, {0.90f, 0.92f, 0.88f, 1.0f});
+                }
             } else {
                 st.inspected_building_id = 0;
             }
         }
 
-        // Floating Individual Citizen Inspector Window (Phase 5 + Follow Camera!)
+        // Phase 24: Authentic 2-Tab Citizen Inspector (Capturar23.PNG)
         if (st.inspected_citizen_id != 0 && !st.show_menu) {
             if (const auto* ci = sim.find_citizen_by_id(st.inspected_citizen_id)) {
-                const std::string ctitle = ci->name + " (" + (ci->is_female ? "F" : "M") + ", " +
-                                           std::to_string(static_cast<int>(ci->age)) + ")" +
-                                           (ci->is_nomad ? " [Nomad]" : "");
-                chrome.draw_window(renderer, font_md, tex_font_md, 668.0f, 86.0f, 416.0f, 202.0f,
-                                   ctitle, false, true, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
+                const float mx_f = static_cast<float>(st.mouse_x);
+                const float my_f = static_cast<float>(st.mouse_y);
+                chrome.draw_window(renderer, font_md, tex_font_md, 668.0f, 86.0f, 432.0f, 230.0f,
+                                   "Citizen", false, true, mx_f, my_f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 974.0f, 92.0f, 20.0f, 20.0f, "H",
+                                   ci->home_id ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled, 0.85f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 998.0f, 92.0f, 20.0f, 20.0f, "W",
+                                   ci->workplace_id ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled, 0.85f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 1022.0f, 92.0f, 20.0f, 20.0f, "O", bani::video::ButtonState::Normal, 0.85f);
 
-                // Phase 19: Authentic Dialog\Citizen layout with official 5 Red Hearts & 5 Gold Stars + 9-slice Buttons!
-                const std::string role = (ci->age < 10.0f) ? "Child"
-                    : (ci->is_student ? "Student" : bani::game::VillageSimulation::job_name(ci->job));
-                renderer.draw_text(font_sm, tex_font_sm, role + (ci->educated ? " [Educated]" : " [Uneducated]"),
-                                   682.0f, 124.0f, 1.0f, {0.92f, 0.95f, 0.90f, 1.0f});
-                chrome.draw_five_meter(renderer, 682.0f, 148.0f, 16.0f, ci->health, true);
-                chrome.draw_five_meter(renderer, 810.0f, 148.0f, 16.0f, ci->happiness, false);
-                const std::string status_ln = ci->is_sick
-                    ? (std::string("SICK: ") + bani::game::VillageSimulation::disease_name(ci->disease_id))
-                    : ("Warmth: " + std::to_string(static_cast<int>(ci->warmth * 100.0f)) + "%  |  Home #" +
-                       std::to_string(ci->home_id) + (ci->carrying_barrow ? "  [Barrow]" : ""));
-                renderer.draw_text(font_sm, tex_font_sm, status_ln, 682.0f, 178.0f, 1.0f,
-                                   ci->is_sick ? bani::video::Color4{1.0f, 0.45f, 0.38f, 1.0f}
-                                               : bani::video::Color4{0.84f, 0.90f, 0.88f, 1.0f});
-
+                chrome.draw_tab(renderer, font_sm, tex_font_sm, 680.0f, 122.0f, 88.0f, 26.0f, "ProfessionLaborer", "Details", st.citizen_tab == 0, false);
+                chrome.draw_tab(renderer, font_sm, tex_font_sm, 772.0f, 122.0f, 96.0f, 26.0f, "ToolStorage", "Inventory", st.citizen_tab == 1, false);
                 const bool following = (st.follow_citizen_id == ci->id);
-                chrome.draw_button(renderer, font_sm, tex_font_sm, 682.0f, 236.0f, 186.0f, 34.0f,
-                                   following ? "Following [ON]" : "Follow Citizen",
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 996.0f, 122.0f, 92.0f, 26.0f,
+                                   following ? "Following" : "Follow",
                                    following ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
-                chrome.draw_button(renderer, font_sm, tex_font_sm, 880.0f, 236.0f, 190.0f, 34.0f,
-                                   "Go to Home", bani::video::ButtonState::Normal, 1.0f);
+
+                chrome.draw_panel(renderer, 680.0f, 148.0f, 408.0f, 156.0f, bani::video::PanelStyle::Sunken);
+                if (st.citizen_tab == 0) {
+                    const std::string role = (ci->age < 10.0f) ? "Child"
+                        : (ci->is_student ? "Student" : bani::game::VillageSimulation::job_name(ci->job));
+                    const char* coat_str = (ci->coat_tier >= 2) ? "Warm" : (ci->coat_tier == 1 ? "Fair" : "None");
+                    const char* tool_str = (ci->tool_tier >= 2) ? "Steel" : (ci->tool_tier == 1 ? "Iron" : "None");
+                    renderer.draw_text(font_sm, tex_font_sm, "Name", 690.0f, 156.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, ci->name, 778.0f, 156.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Gender", 888.0f, 156.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, ci->is_female ? "Female" : "Male", 974.0f, 156.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+
+                    renderer.draw_text(font_sm, tex_font_sm, "Health", 690.0f, 180.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    chrome.draw_five_meter(renderer, 778.0f, 178.0f, 15.0f, ci->health, true);
+                    renderer.draw_text(font_sm, tex_font_sm, "Happiness", 888.0f, 180.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    chrome.draw_five_meter(renderer, 974.0f, 178.0f, 15.0f, ci->happiness, false);
+
+                    renderer.draw_text(font_sm, tex_font_sm, "Age", 690.0f, 204.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(static_cast<int>(ci->age)), 778.0f, 204.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Job", 888.0f, 204.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, role, 974.0f, 204.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+
+                    renderer.draw_text(font_sm, tex_font_sm, "Clothing", 690.0f, 228.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, coat_str, 778.0f, 228.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Educated", 888.0f, 228.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, ci->educated ? "Yes" : "No", 974.0f, 228.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+
+                    renderer.draw_text(font_sm, tex_font_sm, "Tool", 690.0f, 252.0f, 1.0f, {0.76f, 0.76f, 0.72f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, tool_str, 778.0f, 252.0f, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+
+                    static const char* ACT_STR[8] = {"is idling.", "is walking to build.", "is building.", "is going to harvest.", "is harvesting.", "is going to work.", "is working.", "is strolling."};
+                    const std::string act_line = ci->name + " " + (ci->is_sick ? (std::string("has ") + bani::game::VillageSimulation::disease_name(ci->disease_id) + ".") : ACT_STR[static_cast<size_t>(ci->task) % 8]);
+                    renderer.draw_rect(684.0f, 274.0f, 400.0f, 24.0f, {0.14f, 0.13f, 0.11f, 0.95f});
+                    renderer.draw_text(font_sm, tex_font_sm, act_line, 692.0f, 278.0f, 1.0f, {0.92f, 0.92f, 0.86f, 1.0f});
+                } else {
+                    int row = 0;
+                    for (size_t ii = 0; ii < static_cast<size_t>(bani::game::ItemId::Count) && row < 6; ++ii) {
+                        if (ci->inventory[ii] <= 0) continue;
+                        const auto& info = bani::game::VillageSimulation::item_info(static_cast<bani::game::ItemId>(ii));
+                        chrome.draw_icon(renderer, info.icon_sprite, 692.0f, 158.0f + static_cast<float>(row) * 22.0f, 16.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, std::string(info.name) + ": " + std::to_string(ci->inventory[ii]),
+                                           714.0f, 158.0f + static_cast<float>(row) * 22.0f, 1.0f, {0.90f, 0.92f, 0.88f, 1.0f});
+                        ++row;
+                    }
+                    if (row == 0) renderer.draw_text(font_sm, tex_font_sm, ci->name + " is not carrying anything.", 694.0f, 174.0f, 1.0f, {0.72f, 0.72f, 0.68f, 1.0f});
+                }
             } else {
                 st.inspected_citizen_id = 0;
                 st.follow_citizen_id = 0;
             }
         }
 
-        // 1. Clickable Banished Professions Dialog (F2 - all 20 professions in 2 columns!)
+        // 1. Phase 21: Authentic Professions Dialog (F2 — Assigned ^v | Jobs | Locations | Goto >)
         if (st.show_professions) {
-            chrome.draw_window(renderer, font_md, tex_font_md, 22.0f, 86.0f, 624.0f, 364.0f,
+            const float mx_f = static_cast<float>(st.mouse_x);
+            const float my_f = static_cast<float>(st.mouse_y);
+            chrome.draw_window(renderer, font_md, tex_font_md, 22.0f, 86.0f, 624.0f, 378.0f,
                                loc.get("gameDialogs", "Professions", "Professions") + " (F2)",
-                               false, true, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
-
+                               false, true, mx_f, my_f);
+            for (int c = 0; c < 2; ++c) {
+                const float x0 = (c == 0) ? 28.0f : 340.0f;
+                renderer.draw_text(font_sm, tex_font_sm, "Profession", x0 + 6.0f, 118.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Assgn", x0 + 154.0f, 118.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Jobs", x0 + 216.0f, 118.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Go", x0 + 270.0f, 118.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+            }
             static const char* PROF_SPRITES[static_cast<size_t>(bani::game::CitizenJob::Count)] = {
                 "ProfessionLaborer", "ProfessionBuilder", "ProfessionCutter", "ProfessionGatherer",
                 "ProfessionForester", "ProfessionToolMaker", "ProfessionFisherman", "ProfessionTailor",
@@ -3319,73 +3760,180 @@ int main(int argc, char** argv) {
                 const int col = r / 10;
                 const int row = r % 10;
                 const float x0 = (col == 0) ? 28.0f : 340.0f;
-                const float ry = 132.0f + static_cast<float>(row) * 31.0f;
+                const float ry = 138.0f + static_cast<float>(row) * 31.0f;
                 const auto job = static_cast<bani::game::CitizenJob>(r);
-                if (row % 2 == 1) renderer.draw_rect(x0, ry, 296.0f, 28.0f, {0.11f, 0.12f, 0.15f, 0.7f});
-                if (const auto* ps = ui_sheet.find(PROF_SPRITES[r])) {
-                    renderer.draw_sprite(tex_ui, *ps, x0 + 4.0f, ry + 2.0f, 0.74f);
-                }
-                renderer.draw_text(font, tex_font, bani::game::VillageSimulation::job_name(job),
-                                   x0 + 34.0f, ry + 3.0f, 0.78f, {0.90f, 0.93f, 0.95f, 1.0f});
-                renderer.draw_text(font, tex_font, std::to_string(sim.profession_count(job)),
-                                   x0 + 188.0f, ry + 3.0f, 0.84f, {0.98f, 0.91f, 0.62f, 1.0f});
-                if (r > 0) {
-                    const float bx_m = (col == 0) ? 250.0f : 562.0f;
-                    const float bx_p = (col == 0) ? 286.0f : 598.0f;
-                    renderer.draw_rect(bx_m, ry + 3.0f, 28.0f, 22.0f, {0.24f, 0.24f, 0.28f, 0.95f});
-                    renderer.draw_text(font, tex_font, "-", bx_m + 10.0f, ry + 1.0f, 0.84f, {1.0f, 0.95f, 0.95f, 1.0f});
-                    renderer.draw_rect(bx_p, ry + 3.0f, 28.0f, 22.0f, {0.22f, 0.34f, 0.24f, 0.95f});
-                    renderer.draw_text(font, tex_font, "+", bx_p + 9.0f, ry + 1.0f, 0.84f, {0.95f, 1.0f, 0.95f, 1.0f});
-                }
+                if (row % 2 == 1) renderer.draw_rect(x0, ry, 298.0f, 28.0f, {0.14f, 0.13f, 0.11f, 0.75f});
+                chrome.draw_icon(renderer, PROF_SPRITES[r], x0 + 4.0f, ry + 3.0f, 20.0f);
+                renderer.draw_text(font_sm, tex_font_sm, bani::game::VillageSimulation::job_name(job),
+                                   x0 + 28.0f, ry + 5.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                const int cnt = sim.profession_count(job);
+                const int jobs = sim.profession_job_slots(job);
+                const float sp_x = (col == 0) ? 182.0f : 494.0f;
+                chrome.draw_spinner(renderer, font_sm, tex_font_sm, sp_x, ry + 2.0f, 56.0f, 24.0f,
+                                    std::to_string(cnt), mx_f, my_f, nullptr, nullptr, r > 0);
+                renderer.draw_text(font_sm, tex_font_sm, std::to_string(jobs),
+                                   x0 + 220.0f, ry + 5.0f, 1.0f, (jobs > cnt) ? bani::video::Color4{1.0f, 0.82f, 0.42f, 1.0f} : bani::video::Color4{0.84f, 0.84f, 0.80f, 1.0f});
+                const float go_x = (col == 0) ? 298.0f : 610.0f;
+                chrome.draw_button(renderer, font_sm, tex_font_sm, go_x, ry + 2.0f, 24.0f, 24.0f, ">",
+                                   sim.profession_location_count(job) > 0 ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled, 0.9f);
             }
         }
 
-        // 1b. Interactive Trading Post Dialog (K) — 5 Merchant Profiles + Seed/Livestock Unlocks + Custom Orders + Auto-Purchase
+        // 1b. Phase 25: Authentic 4-Tab Trading Post Dialog (Capturar11..14 — Inventory | Trade | Purchase | Orders)
         if (st.show_trade) {
-            chrome.draw_window(renderer, font_md, tex_font_md, 820.0f, 86.0f, 436.0f, 432.0f,
-                               loc.get("gameDialogs", "TradingPost", "Trading Post") + " (K)",
-                               false, true, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
+            const float mx_f = static_cast<float>(st.mouse_x);
+            const float my_f = static_cast<float>(st.mouse_y);
+            chrome.draw_window(renderer, font_md, tex_font_md, 540.0f, 82.0f, 700.0f, 458.0f,
+                               loc.get("gameDialogs", "TradingPost", "Trading Post"),
+                               false, true, mx_f, my_f);
+            static const char* TP_TABS[4] = {"Inventory", "Trade", "Purchase", "Orders"};
+            static const char* TP_ICONS[4] = {"ToolStorage", "ProfessionTrader", "BuildTradingPost", "ToolLimits"};
+            for (int t = 0; t < 4; ++t) {
+                const float tx = 552.0f + static_cast<float>(t) * 116.0f;
+                chrome.draw_tab(renderer, font_sm, tex_font_sm, tx, 114.0f, 112.0f, 28.0f,
+                                TP_ICONS[t], TP_TABS[t], st.trade_tab == t, false);
+            }
+            chrome.draw_button(renderer, font_sm, tex_font_sm, 1136.0f, 114.0f, 92.0f, 28.0f, "Work", bani::video::ButtonState::Pressed, 1.0f);
+            chrome.draw_panel(renderer, 550.0f, 142.0f, 680.0f, 388.0f, bani::video::PanelStyle::Raised);
 
             const auto& tb = sim.trader_boat();
-            const std::string status = tb.docked ? ("Barco: " + tb.merchant_name)
-                                                 : (tb.active ? "Barco navegando no rio..." : ("Sementes:" + std::to_string(sim.unlocked_crop_count()) + "/8 Pomar:" + std::to_string(sim.unlocked_orchard_count()) + "/8"));
-            renderer.draw_text(font, tex_font, status, 836.0f, 134.0f, 0.78f, {0.82f, 0.94f, 0.86f, 1.0f});
+            if (st.trade_tab == 0) {
+                // Inventory Tab (Capturar11.PNG): Sort + % full + 2-column (Icon Item | Desired ^v | Count)
+                renderer.draw_text(font_sm, tex_font_sm, "Inventory   Sort:", 562.0f, 154.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 650.0f, 150.0f, 180.0f, 24.0f,
+                                   st.trade_inv_sort == 0 ? "By name" : "By quantity", bani::video::ButtonState::Normal, 1.0f);
+                float tp_fill = 0.0f;
+                for (const auto& b : sim.buildings()) if (b.complete && b.type == bani::game::BuildingType::TradingPost) { tp_fill = b.storage_fill_ratio(); break; }
+                chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 850.0f, 151.0f, 368.0f, 22.0f, tp_fill,
+                                         std::to_string(static_cast<int>(tp_fill * 100.0f)) + "% full");
+                for (int c = 0; c < 2; ++c) {
+                    const float x0 = (c == 0) ? 560.0f : 900.0f;
+                    renderer.draw_text(font_sm, tex_font_sm, "Item", x0 + 4.0f, 184.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Desired", x0 + 170.0f, 184.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Count", x0 + 266.0f, 184.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                }
+                for (int idx = 0; idx < 20 && idx < static_cast<int>(bani::game::ItemId::Count); ++idx) {
+                    const int col = idx / 10;
+                    const int row = idx % 10;
+                    const float x0 = (col == 0) ? 560.0f : 900.0f;
+                    const float ry = 206.0f + static_cast<float>(row) * 30.0f;
+                    const auto iid = static_cast<bani::game::ItemId>(idx);
+                    const auto& info = bani::game::VillageSimulation::item_info(iid);
+                    if (row % 2 == 1) renderer.draw_rect(x0, ry, 324.0f, 27.0f, {0.14f, 0.13f, 0.11f, 0.75f});
+                    chrome.draw_icon(renderer, info.icon_sprite, x0 + 4.0f, ry + 4.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, info.name, x0 + 26.0f, ry + 5.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, x0 + 170.0f, ry + 2.0f, 86.0f, 23.0f,
+                                        std::to_string(sim.trade_desired(iid)), mx_f, my_f);
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.trade_post_item_count(iid)),
+                                       x0 + 268.0f, ry + 5.0f, 1.0f, {0.96f, 0.92f, 0.72f, 1.0f});
+                }
+            } else if (st.trade_tab == 1) {
+                // Trade Tab (Capturar12.PNG): Side-by-side Merchant (left) x TradingPost (right)
+                chrome.draw_panel(renderer, 558.0f, 154.0f, 326.0f, 332.0f, bani::video::PanelStyle::Sunken);
+                chrome.draw_panel(renderer, 896.0f, 154.0f, 326.0f, 332.0f, bani::video::PanelStyle::Sunken);
+                renderer.draw_text(font_sm, tex_font_sm, tb.docked ? ("Count  Item (" + tb.merchant_name + ")  Cost  Trade") : "Count   Merchant (No boat docked)   Cost   Trade",
+                                   566.0f, 162.0f, 1.0f, {0.86f, 0.82f, 0.68f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Count   Trading Post Item        Value  Trade",
+                                   904.0f, 162.0f, 1.0f, {0.86f, 0.82f, 0.68f, 1.0f});
 
-            const std::pair<std::string, int> offers[6] = {
-                {"10 Lenha -> 40 Comida", tb.stock_food},
-                {"10 Lenha -> 5 Pedra",   tb.stock_stone},
-                {"10 Lenha -> 8 Ferro",   tb.stock_iron},
-                {"10 Lenha -> 5 Ferram.", tb.stock_tools},
-                {"10 Lenha -> 2 Casacos", tb.stock_coats},
-                {"10 Lenha -> 10 Ervas",  tb.stock_herbs},
-            };
-            for (int r = 0; r < 6; ++r) {
-                const float ry = 172.0f + static_cast<float>(r) * 32.0f;
-                renderer.draw_text(font, tex_font, offers[r].first + " (Est:" + std::to_string(offers[r].second) + ")",
-                                   836.0f, ry + 3.0f, 0.78f, {0.92f, 0.93f, 0.95f, 1.0f});
-                renderer.draw_rect(1136.0f, ry + 1.0f, 104.0f, 26.0f,
-                                   tb.docked ? bani::video::Color4{0.22f, 0.38f, 0.24f, 0.95f}
-                                             : bani::video::Color4{0.20f, 0.20f, 0.22f, 0.80f});
-                renderer.draw_text(font, tex_font, "Trocar", 1160.0f, ry + 3.0f, 0.78f, {0.96f, 1.0f, 0.95f, 1.0f});
+                int total_cost = 0, total_offer = 0;
+                int mrow = 0;
+                if (tb.docked) {
+                    for (int i = 0; i < static_cast<int>(bani::game::ItemId::Count) && mrow < 9; ++i) {
+                        const auto iid = static_cast<bani::game::ItemId>(i);
+                        const int avail = sim.merchant_item_count(iid);
+                        if (avail <= 0) continue;
+                        const auto& info = bani::game::VillageSimulation::item_info(iid);
+                        const float ry = 186.0f + static_cast<float>(mrow) * 28.0f;
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(avail), 566.0f, ry + 4.0f, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                        chrome.draw_icon(renderer, info.icon_sprite, 610.0f, ry + 4.0f, 16.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, info.name, 630.0f, ry + 4.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(info.trade_value), 762.0f, ry + 4.0f, 1.0f, {0.94f, 0.88f, 0.64f, 1.0f});
+                        chrome.draw_spinner(renderer, font_sm, tex_font_sm, 800.0f, ry + 2.0f, 76.0f, 23.0f,
+                                            std::to_string(st.trade_buy_draft[static_cast<size_t>(i)]), mx_f, my_f);
+                        total_cost += st.trade_buy_draft[static_cast<size_t>(i)] * info.trade_value;
+                        ++mrow;
+                    }
+                    static const char* LNAMES[3] = {"Cattle", "Sheep", "Chickens"};
+                    static constexpr int LCOST[3] = {800, 600, 400};
+                    for (int s = 0; s < 3 && mrow < 9; ++s) {
+                        const int avail = sim.merchant_livestock_count(static_cast<uint8_t>(s));
+                        if (avail <= 0) continue;
+                        const float ry = 186.0f + static_cast<float>(mrow) * 28.0f;
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(avail), 566.0f, ry + 4.0f, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                        chrome.draw_icon(renderer, "ProfessionHerdsman", 610.0f, ry + 4.0f, 16.0f);
+                        renderer.draw_text(font_sm, tex_font_sm, LNAMES[s], 630.0f, ry + 4.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                        renderer.draw_text(font_sm, tex_font_sm, std::to_string(LCOST[s]), 762.0f, ry + 4.0f, 1.0f, {0.94f, 0.88f, 0.64f, 1.0f});
+                        chrome.draw_spinner(renderer, font_sm, tex_font_sm, 800.0f, ry + 2.0f, 76.0f, 23.0f,
+                                            std::to_string(st.trade_buy_livestock_draft[static_cast<size_t>(s)]), mx_f, my_f);
+                        total_cost += st.trade_buy_livestock_draft[static_cast<size_t>(s)] * LCOST[s];
+                        ++mrow;
+                    }
+                }
+                int prow = 0;
+                for (int i = 0; i < static_cast<int>(bani::game::ItemId::Count) && prow < 9; ++i) {
+                    const auto iid = static_cast<bani::game::ItemId>(i);
+                    const int avail = sim.trade_post_item_count(iid);
+                    if (avail <= 0) continue;
+                    const auto& info = bani::game::VillageSimulation::item_info(iid);
+                    const float ry = 186.0f + static_cast<float>(prow) * 28.0f;
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(avail), 904.0f, ry + 4.0f, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                    chrome.draw_icon(renderer, info.icon_sprite, 948.0f, ry + 4.0f, 16.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, info.name, 968.0f, ry + 4.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(info.trade_value), 1106.0f, ry + 4.0f, 1.0f, {0.94f, 0.88f, 0.64f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 1144.0f, ry + 2.0f, 76.0f, 23.0f,
+                                        std::to_string(st.trade_sell_draft[static_cast<size_t>(i)]), mx_f, my_f);
+                    total_offer += st.trade_sell_draft[static_cast<size_t>(i)] * info.trade_value;
+                    ++prow;
+                }
+                renderer.draw_text(font_sm, tex_font_sm, "Total: " + std::to_string(total_cost), 760.0f, 460.0f, 1.0f, {0.96f, 0.92f, 0.72f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Total: " + std::to_string(total_offer), 1104.0f, 460.0f, 1.0f,
+                                   total_offer >= total_cost ? bani::video::Color4{0.68f, 0.96f, 0.68f, 1.0f} : bani::video::Color4{0.96f, 0.56f, 0.50f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 556.0f, 496.0f, 110.0f, 28.0f, "Trade",
+                                   (tb.docked && total_cost > 0 && total_offer >= total_cost) ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled, 1.0f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 676.0f, 496.0f, 120.0f, 28.0f,
+                                   tb.docked ? "Dismiss" : "Summon Boat", bani::video::ButtonState::Normal, 1.0f);
+            } else if (st.trade_tab == 2) {
+                // Purchase Tab (Capturar13.PNG): Auto Purchase dropdown + priority ^/v arrows + icons + Count ^v
+                static const char* AP_MODES[3] = {"Never", "When a merchant arrives", "When a merchant leaves"};
+                renderer.draw_text(font_sm, tex_font_sm, "Auto Purchase", 564.0f, 158.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 680.0f, 152.0f, 260.0f, 26.0f,
+                                   AP_MODES[static_cast<size_t>(sim.auto_purchase_mode()) % 3], bani::video::ButtonState::Normal, 1.0f);
+                renderer.draw_text(font_sm, tex_font_sm, "Item", 590.0f, 186.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Count", 1118.0f, 186.0f, 1.0f, {0.82f, 0.78f, 0.66f, 1.0f});
+                const auto& rules = sim.auto_purchase_rules();
+                for (size_t i = 0; i < rules.size() && i < 10; ++i) {
+                    const float ry = 208.0f + static_cast<float>(i) * 30.0f;
+                    if (i % 2 == 1) renderer.draw_rect(556.0f, ry, 664.0f, 27.0f, {0.14f, 0.13f, 0.11f, 0.75f});
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 556.0f, ry + 1.0f, 20.0f, 12.0f, "^", bani::video::ButtonState::Normal, 0.65f);
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 556.0f, ry + 14.0f, 20.0f, 12.0f, "v", bani::video::ButtonState::Normal, 0.65f);
+                    chrome.draw_icon(renderer, bani::game::VillageSimulation::category_icon(rules[i].category), 584.0f, ry + 4.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, bani::game::VillageSimulation::category_name(rules[i].category),
+                                       608.0f, ry + 5.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 1110.0f, ry + 2.0f, 106.0f, 23.0f,
+                                        std::to_string(rules[i].desired_count), mx_f, my_f);
+                }
+            } else {
+                // Orders Tab (Capturar14.PNG): Frequency dropdown + 4-column grid (+25% custom orders)
+                static const char* ORD_FREQ[3] = {"Never", "Once", "Every Visit"};
+                renderer.draw_text(font_sm, tex_font_sm, "Custom Orders (+25% surcharge):", 564.0f, 158.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 970.0f, 152.0f, 250.0f, 26.0f,
+                                   ORD_FREQ[static_cast<size_t>(sim.order_frequency()) % 3], bani::video::ButtonState::Normal, 1.0f);
+                static const char* ORD_ITEMS[16] = {
+                    "Logs", "Stone", "Iron", "Coal", "Firewood", "Tools", "Coats", "Herbs",
+                    "Beef", "Fish", "Wheat", "Potato", "Apple", "Crop Seed", "Orchard Seed", "Livestock"
+                };
+                for (int r = 0; r < 4; ++r) {
+                    for (int c = 0; c < 4; ++c) {
+                        const int slot = r * 4 + c;
+                        const float bx = 558.0f + static_cast<float>(c) * 166.0f;
+                        const float by = 194.0f + static_cast<float>(r) * 52.0f;
+                        const bool sel = sim.is_order_item_selected(slot);
+                        chrome.draw_button(renderer, font_sm, tex_font_sm, bx, by, 158.0f, 44.0f, ORD_ITEMS[slot],
+                                           sel ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
+                    }
+                }
             }
-            renderer.draw_rect(838.0f, 378.0f, 192.0f, 32.0f, {0.22f, 0.32f, 0.44f, 0.95f});
-            renderer.draw_text(font, tex_font, "Chamar Barco", 872.0f, 384.0f, 0.78f, {0.95f, 0.98f, 1.0f, 1.0f});
-
-            renderer.draw_rect(1042.0f, 378.0f, 198.0f, 32.0f,
-                               sim.auto_purchase() ? bani::video::Color4{0.22f, 0.42f, 0.24f, 0.96f}
-                                                   : bani::video::Color4{0.22f, 0.22f, 0.26f, 0.92f});
-            renderer.draw_text(font, tex_font, sim.auto_purchase() ? "Auto-Compra: ON" : "Auto-Compra: OFF", 1064.0f, 384.0f, 0.76f, {0.95f, 0.98f, 1.0f, 1.0f});
-
-            static const char* ORD_NAMES[9] = {"Nenhum", "Comida", "Pedra", "Ferro", "Ferramentas", "Casacos", "Ervas", "Sementes", "Gado"};
-            renderer.draw_rect(838.0f, 420.0f, 402.0f, 32.0f, {0.16f, 0.18f, 0.24f, 0.95f});
-            renderer.draw_text(font, tex_font, std::string("Pedido (Order): ") + ORD_NAMES[sim.trade_order() % 9] + " (clique p/ mudar)", 852.0f, 426.0f, 0.76f, {0.98f, 0.92f, 0.64f, 1.0f});
-
-            renderer.draw_rect(838.0f, 464.0f, 126.0f, 34.0f, {0.26f, 0.36f, 0.20f, 0.95f});
-            renderer.draw_text(font, tex_font, "Sem. Lavoura", 846.0f, 471.0f, 0.72f, {0.95f, 1.0f, 0.92f, 1.0f});
-            renderer.draw_rect(974.0f, 464.0f, 128.0f, 34.0f, {0.26f, 0.36f, 0.20f, 0.95f});
-            renderer.draw_text(font, tex_font, "Muda Pomar", 986.0f, 471.0f, 0.72f, {0.95f, 1.0f, 0.92f, 1.0f});
-            renderer.draw_rect(1112.0f, 464.0f, 128.0f, 34.0f, {0.36f, 0.28f, 0.18f, 0.95f});
-            renderer.draw_text(font, tex_font, "Comprar Gado", 1120.0f, 471.0f, 0.72f, {1.0f, 0.96f, 0.90f, 1.0f});
         }
 
         // 2. Interactive Pause / Mods (.pkm) & Savegames (.sav) Dialog (Esc)
@@ -3495,153 +4043,363 @@ int main(int argc, char** argv) {
             renderer.draw_text(font, tex_font, "Iniciar Nova Vila", 554.0f, 462.0f, 0.95f, {0.96f, 1.0f, 0.94f, 1.0f});
         }
 
-        // 4. Phase 6: TownHall 5-Tab Statistics & Historical Graphs (B)
+        // 4. Phase 22: Authentic 6-Tab TownHall (Capturar2..7 — Overview | Production | Inventory | Graphs | Nomads | Trade Items)
         if (st.show_townhall && !st.show_menu) {
-            renderer.draw_rect(200.0f, 86.0f, 880.0f, 480.0f, {0.07f, 0.08f, 0.10f, 0.96f});
-            renderer.draw_rect(200.0f, 86.0f, 880.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
-            renderer.draw_text(font, tex_font, "Prefeitura (Town Hall) - Estatisticas & Graficos (B)", 218.0f, 94.0f, 0.92f, {0.98f, 0.90f, 0.64f, 1.0f});
-            renderer.draw_rect(1044.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
-            renderer.draw_text(font, tex_font, "X", 1052.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
-
-            static const char* TH_TABS[5] = {"Overview", "Inventory", "Production", "Graphs", "Buildings/Nom."};
-            for (int t = 0; t < 5; ++t) {
-                const float tx = 216.0f + static_cast<float>(t) * 168.0f;
-                renderer.draw_rect(tx, 130.0f, 162.0f, 32.0f,
-                                   (st.townhall_tab == t) ? bani::video::Color4{0.42f, 0.34f, 0.16f, 0.96f}
-                                                          : bani::video::Color4{0.14f, 0.15f, 0.19f, 0.92f});
-                renderer.draw_text(font, tex_font, TH_TABS[t], tx + 14.0f, 136.0f, 0.78f, {0.96f, 0.94f, 0.84f, 1.0f});
+            const float mx_f = static_cast<float>(st.mouse_x);
+            const float my_f = static_cast<float>(st.mouse_y);
+            chrome.draw_window(renderer, font_md, tex_font_md, 180.0f, 76.0f, 900.0f, 520.0f,
+                               "Town Hall", false, true, mx_f, my_f);
+            static const char* TH_TABS[6] = {"Overview", "Production", "Inventory", "Graphs", "Nomads", "Trade Items"};
+            static const char* TH_ICONS[6] = {"ToolStatus", "ToolLimits", "ToolStorage", "ToolTownHall", "BuildHostel", "BuildField"};
+            for (int t = 0; t < 6; ++t) {
+                const float tx = 192.0f + static_cast<float>(t) * 142.0f;
+                chrome.draw_tab(renderer, font_sm, tex_font_sm, tx, 110.0f, 138.0f, 28.0f,
+                                TH_ICONS[t], TH_TABS[t], st.townhall_tab == t, false);
             }
+            chrome.draw_panel(renderer, 190.0f, 138.0f, 880.0f, 448.0f, bani::video::PanelStyle::Raised);
+
+            static constexpr int YEAR_OPTS[7] = {1, 2, 5, 10, 25, 50, 100};
+            static const char* YEAR_LBLS[7] = {"1 Year", "2 Years", "5 Years", "10 Years", "25 Years", "50 Years", "100 Years"};
+            const int sel_years = YEAR_OPTS[st.th_prod_years_idx % 7];
+
             if (st.townhall_tab == 0) {
-                int kids = 0;
-                for (const auto& c : sim.citizens()) if (c.age < 10.0f) ++kids;
-                renderer.draw_text(font, tex_font, "Populacao: " + std::to_string(sim.citizens().size()) +
-                                   " (Criancas:" + std::to_string(kids) + " Estudantes:" + std::to_string(sim.student_count()) +
-                                   " Educados:" + std::to_string(sim.educated_count()) + ")", 224.0f, 182.0f, 0.82f, {0.90f, 0.94f, 0.92f, 1.0f});
-                renderer.draw_text(font, tex_font, "Capacidade Residencial: " + std::to_string(sim.total_housing_capacity()) +
-                                   " | Edificios Prontos: " + std::to_string(sim.completed_building_count()), 224.0f, 218.0f, 0.82f, {0.88f, 0.92f, 0.94f, 1.0f});
-                renderer.draw_text(font, tex_font, "Dieta Balanceada: " + std::to_string(sim.diet_variety_count()) +
-                                   "/4 grupos | Conquistas: " + std::to_string(sim.unlocked_achievement_count()) + "/" +
-                                   std::to_string(sim.achievements().size()), 224.0f, 254.0f, 0.82f, {0.96f, 0.90f, 0.65f, 1.0f});
+                // Overview (Capturar2.PNG): Left Status table + Right Professions table (Assigned ^v | Jobs | Locations | Goto >)
+                renderer.draw_text(font_md, tex_font_md, "Status", 204.0f, 146.0f, 1.0f, {0.96f, 0.94f, 0.86f, 1.0f});
+                renderer.draw_text(font_md, tex_font_md, "Professions", 510.0f, 146.0f, 1.0f, {0.96f, 0.94f, 0.86f, 1.0f});
+                chrome.draw_panel(renderer, 202.0f, 174.0f, 294.0f, 398.0f, bani::video::PanelStyle::Sunken);
+                chrome.draw_panel(renderer, 508.0f, 174.0f, 550.0f, 398.0f, bani::video::PanelStyle::Sunken);
+
+                static const char* SEASON_NAMES[12] = {
+                    "Early Spring", "Spring", "Late Spring", "Early Summer", "Summer", "Late Summer",
+                    "Early Autumn", "Autumn", "Late Autumn", "Early Winter", "Winter", "Late Winter"
+                };
+                const std::pair<const char*, std::string> st_rows[10] = {
+                    {"Year", std::to_string(sim.year())},
+                    {"Season", SEASON_NAMES[sim.month_index() % 12]},
+                    {"Homes", std::to_string(sim.home_count())},
+                    {"Families", std::to_string(sim.family_count())},
+                    {"Citizens", std::to_string(sim.citizens().size())},
+                    {"Adults", std::to_string(sim.adult_count())},
+                    {"Students", std::to_string(sim.student_count())},
+                    {"Children", std::to_string(sim.child_count())},
+                    {"Clothed", std::to_string(sim.clothed_percent()) + "%"},
+                    {"Educated", std::to_string(sim.educated_percent()) + "%"},
+                };
+                for (int r = 0; r < 10; ++r) {
+                    const float ry = 184.0f + static_cast<float>(r) * 28.0f;
+                    if (r % 2 == 1) renderer.draw_rect(206.0f, ry, 286.0f, 26.0f, {0.14f, 0.13f, 0.11f, 0.72f});
+                    renderer.draw_text(font_sm, tex_font_sm, st_rows[r].first, 214.0f, ry + 5.0f, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, st_rows[r].second, 336.0f, ry + 5.0f, 1.0f, {0.96f, 0.94f, 0.84f, 1.0f});
+                }
+                float avg_h = 0.0f, avg_p = 0.0f;
+                for (const auto& c : sim.citizens()) { avg_h += c.health; avg_p += c.happiness; }
+                if (!sim.citizens().empty()) { avg_h /= static_cast<float>(sim.citizens().size()); avg_p /= static_cast<float>(sim.citizens().size()); }
+                renderer.draw_text(font_sm, tex_font_sm, "Health", 214.0f, 470.0f, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                chrome.draw_five_meter(renderer, 336.0f, 468.0f, 16.0f, avg_h, true);
+                renderer.draw_text(font_sm, tex_font_sm, "Happiness", 214.0f, 502.0f, 1.0f, {0.86f, 0.86f, 0.82f, 1.0f});
+                chrome.draw_five_meter(renderer, 336.0f, 500.0f, 16.0f, avg_p, false);
+
+                renderer.draw_text(font_sm, tex_font_sm, "Profession", 518.0f, 178.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Assigned", 726.0f, 178.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Jobs", 834.0f, 178.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Locations", 904.0f, 178.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Goto", 992.0f, 178.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                static const char* TH_PROF_ICONS[static_cast<size_t>(bani::game::CitizenJob::Count)] = {
+                    "ProfessionLaborer", "ProfessionBuilder", "ProfessionCutter", "ProfessionGatherer",
+                    "ProfessionForester", "ProfessionToolMaker", "ProfessionFisherman", "ProfessionTailor",
+                    "ProfessionFarmer", "ProfessionPriest", "ProfessionTeacher", "ProfessionHerbalist",
+                    "ProfessionDoctor", "ProfessionHerdsman", "ProfessionTrader", "ProfessionHunter",
+                    "ProfessionBrewer", "ProfessionMiner", "ProfessionStoneCutter", "ProfessionVendor",
+                };
+                for (int r = 0; r < 12 && r < static_cast<int>(bani::game::CitizenJob::Count); ++r) {
+                    const float ry = 198.0f + static_cast<float>(r) * 30.0f;
+                    const auto job = static_cast<bani::game::CitizenJob>(r);
+                    if (r % 2 == 1) renderer.draw_rect(512.0f, ry, 542.0f, 27.0f, {0.14f, 0.13f, 0.11f, 0.72f});
+                    chrome.draw_icon(renderer, TH_PROF_ICONS[r], 516.0f, ry + 4.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, bani::game::VillageSimulation::job_name(job), 540.0f, ry + 5.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 726.0f, ry + 2.0f, 70.0f, 23.0f,
+                                        std::to_string(sim.profession_count(job)), mx_f, my_f, nullptr, nullptr, r > 0);
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.profession_job_slots(job)), 842.0f, ry + 5.0f, 1.0f, {0.88f, 0.88f, 0.84f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.profession_location_count(job)), 926.0f, ry + 5.0f, 1.0f, {0.88f, 0.88f, 0.84f, 1.0f});
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 988.0f, ry + 2.0f, 48.0f, 23.0f, ">",
+                                       sim.profession_location_count(job) > 0 ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled, 0.9f);
+                }
             } else if (st.townhall_tab == 1) {
-                renderer.draw_text(font, tex_font, "Alimentos (" + std::to_string(res.food) + "): Prot=" + std::to_string(res.food_protein) +
-                                   " Graos=" + std::to_string(res.food_grain) + " Veg=" + std::to_string(res.food_vegetable) +
-                                   " Frutas=" + std::to_string(res.food_fruit), 224.0f, 182.0f, 0.80f, {0.90f, 0.95f, 0.88f, 1.0f});
-                renderer.draw_text(font, tex_font, "Materiais: Madeira=" + std::to_string(res.logs) + " Pedra=" + std::to_string(res.stone) +
-                                   " Ferro=" + std::to_string(res.iron) + " Carvao=" + std::to_string(res.coal) + " Lenha=" + std::to_string(res.firewood),
-                                   224.0f, 218.0f, 0.80f, {0.88f, 0.92f, 0.94f, 1.0f});
-                renderer.draw_text(font, tex_font, "Equipamentos: Ferram.Ferro=" + std::to_string(res.iron_tools) + " Aco=" + std::to_string(res.steel_tools) +
-                                   " | Casacos Couro=" + std::to_string(res.leather_coats) + " La=" + std::to_string(res.wool_coats) +
-                                   " Quente=" + std::to_string(res.warm_coats), 224.0f, 254.0f, 0.78f, {0.92f, 0.90f, 0.82f, 1.0f});
-                renderer.draw_text(font, tex_font, "Outros: Ervas=" + std::to_string(res.herbs) + " La=" + std::to_string(res.wool) +
-                                   " Couro=" + std::to_string(res.leather) + " Cerveja(Ale)=" + std::to_string(res.ale),
-                                   224.0f, 290.0f, 0.80f, {0.88f, 0.92f, 0.94f, 1.0f});
+                // Production (Capturar3.PNG): 11 categories with icons + inline Limit ^v + Current/Used/Produced/Used(Nyrs)/Produced(Nyrs)
+                renderer.draw_text(font_md, tex_font_md, "Production", 204.0f, 148.0f, 1.0f, {0.96f, 0.94f, 0.86f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Display", 726.0f, 152.0f, 1.0f, {0.88f, 0.88f, 0.84f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 790.0f, 146.0f, 264.0f, 26.0f, YEAR_LBLS[st.th_prod_years_idx % 7], bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_panel(renderer, 202.0f, 180.0f, 856.0f, 392.0f, bani::video::PanelStyle::Sunken);
+                const std::string yr_tag = "(" + std::to_string(sel_years) + "yrs)";
+                renderer.draw_text(font_sm, tex_font_sm, "Item", 214.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Limit", 358.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Current", 488.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Used", 590.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Produced", 686.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Used " + yr_tag, 792.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Prod " + yr_tag, 924.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                for (int r = 0; r < static_cast<int>(bani::game::ResourceCategory::Count); ++r) {
+                    const auto cat = static_cast<bani::game::ResourceCategory>(r);
+                    const float ry = 206.0f + static_cast<float>(r) * 32.0f;
+                    if (r % 2 == 1) renderer.draw_rect(206.0f, ry, 848.0f, 29.0f, {0.14f, 0.13f, 0.11f, 0.72f});
+                    chrome.draw_icon(renderer, bani::game::VillageSimulation::category_icon(cat), 212.0f, ry + 5.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, bani::game::VillageSimulation::category_name(cat), 236.0f, ry + 6.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    chrome.draw_spinner(renderer, font_sm, tex_font_sm, 352.0f, ry + 3.0f, 112.0f, 24.0f, std::to_string(sim.category_limit(cat)), mx_f, my_f);
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.category_current(cat)), 496.0f, ry + 6.0f, 1.0f, {0.96f, 0.94f, 0.82f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.category_used_cur(cat)), 596.0f, ry + 6.0f, 1.0f, {0.90f, 0.88f, 0.84f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.category_produced_cur(cat)), 696.0f, ry + 6.0f, 1.0f, {0.82f, 0.96f, 0.82f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.category_used_years(cat, sel_years)), 812.0f, ry + 6.0f, 1.0f, {0.90f, 0.88f, 0.84f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.category_produced_years(cat, sel_years)), 944.0f, ry + 6.0f, 1.0f, {0.82f, 0.96f, 0.82f, 1.0f});
+                }
             } else if (st.townhall_tab == 2) {
-                const auto& cf = sim.current_year_flow();
-                const auto& pf = sim.prev_year_flow();
-                renderer.draw_text(font, tex_font, "Fluxo Ano Atual: Comida +" + std::to_string(cf.food_produced) + " / -" + std::to_string(cf.food_used) +
-                                   " | Ferram +" + std::to_string(cf.tools_produced) + " | Casacos +" + std::to_string(cf.coats_produced),
-                                   224.0f, 182.0f, 0.80f, {0.90f, 0.96f, 0.88f, 1.0f});
-                renderer.draw_text(font, tex_font, "Fluxo Ano Anterior: Comida +" + std::to_string(pf.food_produced) + " / -" + std::to_string(pf.food_used) +
-                                   " | Ferram +" + std::to_string(pf.tools_produced) + " | Casacos +" + std::to_string(pf.coats_produced),
-                                   224.0f, 222.0f, 0.80f, {0.84f, 0.88f, 0.92f, 1.0f});
+                // Inventory (Capturar4.PNG): Sort + Display filter + 3-Column Itemized Grid with icons!
+                static const char* FILTERS[4] = {"Items in Storage", "Items in Homes", "Items in Trade Posts", "All Items"};
+                renderer.draw_text(font_md, tex_font_md, "Inventory", 204.0f, 148.0f, 1.0f, {0.96f, 0.94f, 0.86f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, "Sort", 390.0f, 152.0f, 1.0f, {0.88f, 0.88f, 0.84f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 430.0f, 146.0f, 220.0f, 26.0f,
+                                   st.th_inv_sort == 0 ? "By quantity" : "By name", bani::video::ButtonState::Normal, 1.0f);
+                renderer.draw_text(font_sm, tex_font_sm, "Display", 674.0f, 152.0f, 1.0f, {0.88f, 0.88f, 0.84f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 740.0f, 146.0f, 314.0f, 26.0f, FILTERS[st.th_inv_filter % 4], bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_panel(renderer, 202.0f, 180.0f, 856.0f, 392.0f, bani::video::PanelStyle::Sunken);
+
+                std::vector<std::pair<bani::game::ItemId, int>> list;
+                for (size_t i = 0; i < static_cast<size_t>(bani::game::ItemId::Count); ++i) {
+                    const auto iid = static_cast<bani::game::ItemId>(i);
+                    list.push_back({iid, sim.item_count_global(iid, st.th_inv_filter)});
+                }
+                if (st.th_inv_sort == 0) {
+                    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+                } else {
+                    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+                        return std::string(bani::game::VillageSimulation::item_info(a.first).name) <
+                               std::string(bani::game::VillageSimulation::item_info(b.first).name);
+                    });
+                }
+                for (int c = 0; c < 3; ++c) {
+                    const float cx = 212.0f + static_cast<float>(c) * 282.0f;
+                    renderer.draw_text(font_sm, tex_font_sm, "Item", cx + 4.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, "Count", cx + 196.0f, 186.0f, 1.0f, {0.84f, 0.80f, 0.66f, 1.0f});
+                }
+                for (size_t idx = 0; idx < list.size() && idx < 39; ++idx) {
+                    const int col = static_cast<int>(idx % 3);
+                    const int row = static_cast<int>(idx / 3);
+                    const float cx = 212.0f + static_cast<float>(col) * 282.0f;
+                    const float ry = 208.0f + static_cast<float>(row) * 27.0f;
+                    const auto& info = bani::game::VillageSimulation::item_info(list[idx].first);
+                    if (row % 2 == 1) renderer.draw_rect(cx, ry, 274.0f, 24.0f, {0.14f, 0.13f, 0.11f, 0.68f});
+                    chrome.draw_icon(renderer, info.icon_sprite, cx + 4.0f, ry + 3.0f, 18.0f);
+                    renderer.draw_text(font_sm, tex_font_sm, info.name, cx + 28.0f, ry + 4.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                    renderer.draw_text(font_sm, tex_font_sm, std::to_string(list[idx].second), cx + 196.0f, ry + 4.0f, 1.0f,
+                                       list[idx].second > 0 ? bani::video::Color4{0.96f, 0.94f, 0.82f, 1.0f} : bani::video::Color4{0.55f, 0.55f, 0.52f, 1.0f});
+                }
             } else if (st.townhall_tab == 3) {
-                renderer.draw_text(font, tex_font, "Historico (ate 100 anos) - Verde=Comida | Ouro=Populacao | Azul=Lenha", 224.0f, 174.0f, 0.78f, {0.96f, 0.92f, 0.72f, 1.0f});
-                renderer.draw_rect(224.0f, 206.0f, 830.0f, 320.0f, {0.04f, 0.05f, 0.07f, 0.92f});
+                // Graphs (Capturar5.PNG): Real multi-series 2D line graph + clickable legend chips + Time Range & Graph dropdowns!
+                static const char* GRAPH_NAMES[5] = {"Population", "Food", "Logs & Fuel", "Stone, Iron & Coal", "Tools & Clothes"};
                 const auto& hist = sim.history();
-                const size_t n = std::min<size_t>(hist.size(), 40);
-                if (n > 0) {
-                    const float slot_w = 810.0f / static_cast<float>(std::max<size_t>(1, n));
-                    for (size_t i = 0; i < n; ++i) {
-                        const auto& hs = hist[hist.size() - n + i];
-                        const float x = 234.0f + static_cast<float>(i) * slot_w;
-                        const float h_food = std::min(300.0f, static_cast<float>(hs.food) * 0.20f);
-                        const float h_pop  = std::min(300.0f, static_cast<float>(hs.population) * 5.0f);
-                        const float h_fw   = std::min(300.0f, static_cast<float>(hs.firewood) * 0.60f);
-                        renderer.draw_rect(x, 520.0f - h_food, std::max(3.0f, slot_w * 0.28f), h_food, {0.28f, 0.76f, 0.36f, 0.90f});
-                        renderer.draw_rect(x + slot_w * 0.30f, 520.0f - h_pop, std::max(3.0f, slot_w * 0.28f), h_pop, {0.96f, 0.80f, 0.26f, 0.95f});
-                        renderer.draw_rect(x + slot_w * 0.60f, 520.0f - h_fw, std::max(3.0f, slot_w * 0.28f), h_fw, {0.34f, 0.62f, 0.92f, 0.90f});
+                const size_t n = std::min(hist.size(), static_cast<size_t>(sel_years));
+                const size_t start = hist.size() - n;
+                std::vector<bani::video::UiChrome::GraphSeries> series;
+                auto mk = [&](const char* lbl, bani::video::Color4 col, size_t idx) {
+                    bani::video::UiChrome::GraphSeries gs;
+                    gs.label = lbl; gs.color = col; gs.visible = st.th_graph_vis[idx];
+                    return gs;
+                };
+                if (st.th_graph_type == 0) {
+                    series.push_back(mk("Population", {0.96f, 0.92f, 0.16f, 1.0f}, 0));
+                    series.push_back(mk("Adults",     {0.18f, 0.92f, 0.22f, 1.0f}, 1));
+                    series.push_back(mk("Students",   {0.46f, 0.52f, 1.00f, 1.0f}, 2));
+                    series.push_back(mk("Children",   {0.96f, 0.20f, 0.18f, 1.0f}, 3));
+                    for (size_t i = start; i < hist.size(); ++i) {
+                        series[0].values.push_back(static_cast<float>(hist[i].population));
+                        series[1].values.push_back(static_cast<float>(hist[i].adults));
+                        series[2].values.push_back(static_cast<float>(hist[i].students));
+                        series[3].values.push_back(static_cast<float>(hist[i].children));
+                    }
+                } else if (st.th_graph_type == 1) {
+                    series.push_back(mk("Food Stored",   {0.96f, 0.92f, 0.16f, 1.0f}, 0));
+                    series.push_back(mk("Food Produced", {0.18f, 0.92f, 0.22f, 1.0f}, 1));
+                    series.push_back(mk("Food Used",     {0.96f, 0.24f, 0.20f, 1.0f}, 2));
+                    for (size_t i = start; i < hist.size(); ++i) {
+                        series[0].values.push_back(static_cast<float>(hist[i].food));
+                        series[1].values.push_back(static_cast<float>(hist[i].produced[5]));
+                        series[2].values.push_back(static_cast<float>(hist[i].used[5]));
+                    }
+                } else if (st.th_graph_type == 2) {
+                    series.push_back(mk("Logs",     {0.82f, 0.56f, 0.28f, 1.0f}, 0));
+                    series.push_back(mk("Firewood", {0.96f, 0.82f, 0.22f, 1.0f}, 1));
+                    for (size_t i = start; i < hist.size(); ++i) {
+                        series[0].values.push_back(static_cast<float>(hist[i].logs));
+                        series[1].values.push_back(static_cast<float>(hist[i].firewood));
+                    }
+                } else if (st.th_graph_type == 3) {
+                    series.push_back(mk("Stone", {0.76f, 0.78f, 0.82f, 1.0f}, 0));
+                    series.push_back(mk("Iron",  {0.46f, 0.68f, 0.96f, 1.0f}, 1));
+                    series.push_back(mk("Coal",  {0.88f, 0.52f, 0.34f, 1.0f}, 2));
+                    for (size_t i = start; i < hist.size(); ++i) {
+                        series[0].values.push_back(static_cast<float>(hist[i].stone));
+                        series[1].values.push_back(static_cast<float>(hist[i].iron));
+                        series[2].values.push_back(static_cast<float>(hist[i].stock[9]));
+                    }
+                } else {
+                    series.push_back(mk("Tools",   {0.46f, 0.82f, 0.96f, 1.0f}, 0));
+                    series.push_back(mk("Clothes", {0.94f, 0.66f, 0.26f, 1.0f}, 1));
+                    for (size_t i = start; i < hist.size(); ++i) {
+                        series[0].values.push_back(static_cast<float>(hist[i].tools));
+                        series[1].values.push_back(static_cast<float>(hist[i].coats));
                     }
                 }
+                chrome.draw_line_graph(renderer, font_sm, tex_font_sm, 202.0f, 150.0f, 856.0f, 340.0f,
+                                       series, YEAR_LBLS[st.th_prod_years_idx % 7], "Now");
+                for (size_t i = 0; i < series.size() && i < 4; ++i) {
+                    const float lx = 202.0f + static_cast<float>(i) * 210.0f;
+                    chrome.draw_panel(renderer, lx, 500.0f, 198.0f, 26.0f,
+                                      series[i].visible ? bani::video::PanelStyle::Raised : bani::video::PanelStyle::Sunken);
+                    renderer.draw_rect(lx + 6.0f, 506.0f, 14.0f, 14.0f, series[i].visible ? series[i].color : bani::video::Color4{0.35f, 0.35f, 0.35f, 0.8f});
+                    renderer.draw_text(font_sm, tex_font_sm, series[i].label, lx + 26.0f, 505.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                }
+                renderer.draw_text(font_sm, tex_font_sm, "Time Range", 204.0f, 548.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 310.0f, 542.0f, 230.0f, 28.0f, YEAR_LBLS[st.th_prod_years_idx % 7], bani::video::ButtonState::Normal, 1.0f);
+                renderer.draw_text(font_sm, tex_font_sm, "Graph", 700.0f, 548.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 760.0f, 542.0f, 294.0f, 28.0f, GRAPH_NAMES[st.th_graph_type % 5], bani::video::ButtonState::Normal, 1.0f);
+            } else if (st.townhall_tab == 4) {
+                // Nomads (Capturar6.PNG): Centered text + [X Deny] & [+ Allow] icon buttons
+                const int nom = sim.pending_nomads();
+                const std::string nmsg = (nom > 0)
+                    ? (std::to_string(nom) + " nomads are requesting citizenship in your town.")
+                    : "There are no nomads requesting citizenship at this time.";
+                const float tw = bani::video::D3D11Renderer::measure_text_width(font_md, nmsg, 1.0f);
+                renderer.draw_text(font_md, tex_font_md, nmsg, 190.0f + (880.0f - tw) * 0.5f, 290.0f, 1.0f, {0.94f, 0.92f, 0.86f, 1.0f});
+                chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 460.0f, 350.0f, 110.0f, 80.0f, "ToolClose", "Deny",
+                                        nom > 0 ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled);
+                chrome.draw_icon_button(renderer, font_sm, tex_font_sm, 690.0f, 350.0f, 110.0f, 80.0f, "ProfessionLaborer", "Allow",
+                                        nom > 0 ? bani::video::ButtonState::Normal : bani::video::ButtonState::Disabled);
             } else {
-                renderer.draw_text(font, tex_font, "Total de Estruturas: " + std::to_string(sim.buildings().size()) +
-                                   " | Nomades aguardando: " + std::to_string(sim.pending_nomads()), 224.0f, 182.0f, 0.84f, {0.94f, 0.92f, 0.84f, 1.0f});
-                renderer.draw_rect(220.0f, 506.0f, 180.0f, 38.0f, {0.22f, 0.38f, 0.24f, 0.95f});
-                renderer.draw_text(font, tex_font, "Aceitar Nomades", 240.0f, 515.0f, 0.80f, {0.95f, 1.0f, 0.95f, 1.0f});
-                renderer.draw_rect(420.0f, 506.0f, 180.0f, 38.0f, {0.46f, 0.18f, 0.18f, 0.95f});
-                renderer.draw_text(font, tex_font, "Recusar Nomades", 438.0f, 515.0f, 0.80f, {1.0f, 0.94f, 0.94f, 1.0f});
+                // Trade Items (Capturar7.PNG): Acquired Seeds and Livestock 7-column card grid!
+                renderer.draw_text(font_md, tex_font_md, "Acquired Seeds and Livestock", 204.0f, 148.0f, 1.0f, {0.96f, 0.94f, 0.86f, 1.0f});
+                struct SeedCard { std::string name; const char* icon; bool unlocked; };
+                std::vector<SeedCard> scards;
+                for (uint8_t i = 0; i < 8; ++i) scards.push_back({bani::game::VillageSimulation::crop_name(i), "BuildField", sim.is_crop_unlocked(i)});
+                for (uint8_t i = 0; i < 8; ++i) scards.push_back({bani::game::VillageSimulation::orchard_name(i), "BuildOrchard", sim.is_orchard_unlocked(i)});
+                static const char* LVS_N[3] = {"Cattle", "Sheep", "Chickens"};
+                for (uint8_t i = 0; i < 3; ++i) scards.push_back({LVS_N[i], "ProfessionHerdsman", sim.is_livestock_unlocked(i)});
+                for (size_t i = 0; i < scards.size(); ++i) {
+                    const int col = static_cast<int>(i % 7);
+                    const int row = static_cast<int>(i / 7);
+                    const float cx = 206.0f + static_cast<float>(col) * 120.0f;
+                    const float cy = 182.0f + static_cast<float>(row) * 106.0f;
+                    if (scards[i].unlocked) {
+                        chrome.draw_icon_button(renderer, font_sm, tex_font_sm, cx, cy, 110.0f, 96.0f, scards[i].icon, scards[i].name, bani::video::ButtonState::Normal);
+                    } else {
+                        chrome.draw_panel(renderer, cx, cy, 110.0f, 96.0f, bani::video::PanelStyle::Sunken);
+                        renderer.draw_text(font_lg, tex_font_lg, "?", cx + 44.0f, cy + 26.0f, 1.0f, {0.36f, 0.34f, 0.30f, 1.0f});
+                    }
+                }
             }
         }
 
-        // 5. Phase 6: Editable Resource Limits Window (I)
+        // 5. Phase 22: Editable Resource Limits Window with Icons (I)
         if (st.show_limits && !st.show_menu) {
-            renderer.draw_rect(360.0f, 100.0f, 560.0f, 410.0f, {0.07f, 0.08f, 0.10f, 0.96f});
-            renderer.draw_rect(360.0f, 100.0f, 560.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
-            renderer.draw_text(font, tex_font, "Limites de Producao - UtilityLimits (I)", 378.0f, 108.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
-            renderer.draw_rect(884.0f, 108.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
-            renderer.draw_text(font, tex_font, "X", 892.0f, 109.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
-
-            const auto& L = sim.limits();
-            const std::pair<const char*, int> rows[10] = {
-                {"Food (Comida)", L.food}, {"Logs (Madeira)", L.logs}, {"Stone (Pedra)", L.stone},
-                {"Iron (Ferro)", L.iron}, {"Coal (Carvao)", L.coal}, {"Firewood (Lenha)", L.firewood},
-                {"Tools (Ferram.)", L.tools}, {"Coats (Casacos)", L.coats}, {"Herbs (Ervas)", L.herbs}, {"Ale (Cerveja)", L.ale}
-            };
-            for (int r = 0; r < 10; ++r) {
-                const float ry = 152.0f + static_cast<float>(r) * 32.0f;
-                renderer.draw_text(font, tex_font, rows[r].first, 380.0f, ry + 4.0f, 0.80f, {0.90f, 0.93f, 0.95f, 1.0f});
-                renderer.draw_text(font, tex_font, std::to_string(rows[r].second), 680.0f, ry + 4.0f, 0.84f, {0.98f, 0.92f, 0.62f, 1.0f});
-                renderer.draw_rect(770.0f, ry + 2.0f, 42.0f, 24.0f, {0.30f, 0.22f, 0.22f, 0.95f});
-                renderer.draw_text(font, tex_font, "-", 786.0f, ry + 2.0f, 0.84f, {1.0f, 0.95f, 0.95f, 1.0f});
-                renderer.draw_rect(824.0f, ry + 2.0f, 42.0f, 24.0f, {0.22f, 0.34f, 0.24f, 0.95f});
-                renderer.draw_text(font, tex_font, "+", 839.0f, ry + 2.0f, 0.84f, {0.95f, 1.0f, 0.95f, 1.0f});
+            chrome.draw_window(renderer, font_md, tex_font_md, 360.0f, 100.0f, 560.0f, 440.0f,
+                               loc.get("gameDialogs", "Limits", "Resource Limits") + " (I)",
+                               false, true, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
+            for (int r = 0; r < static_cast<int>(bani::game::ResourceCategory::Count); ++r) {
+                const auto cat = static_cast<bani::game::ResourceCategory>(r);
+                const float ry = 146.0f + static_cast<float>(r) * 32.0f;
+                if (r % 2 == 1) renderer.draw_rect(372.0f, ry, 536.0f, 28.0f, {0.14f, 0.13f, 0.11f, 0.72f});
+                chrome.draw_icon(renderer, bani::game::VillageSimulation::category_icon(cat), 380.0f, ry + 5.0f, 18.0f);
+                renderer.draw_text(font_sm, tex_font_sm, bani::game::VillageSimulation::category_name(cat), 406.0f, ry + 6.0f, 1.0f, {0.92f, 0.92f, 0.88f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, std::to_string(sim.category_limit(cat)), 680.0f, ry + 6.0f, 1.0f, {0.98f, 0.92f, 0.62f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 770.0f, ry + 2.0f, 42.0f, 24.0f, "-", bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 824.0f, ry + 2.0f, 42.0f, 24.0f, "+", bani::video::ButtonState::Normal, 1.0f);
             }
         }
 
-        // 6. Phase 6: Options Menu & 4 Tutorials (O)
+        // 6. Phase 23: Authentic 4-Tab Options Dialog (orig_03_tab1..4 — Game | Video | Audio | Input)
         if (st.show_options && !st.show_menu) {
-            renderer.draw_rect(320.0f, 100.0f, 640.0f, 430.0f, {0.07f, 0.08f, 0.10f, 0.96f});
-            renderer.draw_rect(320.0f, 100.0f, 640.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
-            renderer.draw_text(font, tex_font, "Opcoes (Audio, Video, Auto-Save & Tutoriais) (O)", 338.0f, 108.0f, 0.88f, {0.98f, 0.90f, 0.64f, 1.0f});
-            renderer.draw_rect(924.0f, 108.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
-            renderer.draw_text(font, tex_font, "X", 932.0f, 109.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
-
-            auto draw_cfg = [&](float y, const char* lbl, const std::string& val) {
-                renderer.draw_text(font, tex_font, lbl, 344.0f, y + 4.0f, 0.80f, {0.88f, 0.92f, 0.96f, 1.0f});
-                renderer.draw_rect(560.0f, y, 360.0f, 32.0f, {0.16f, 0.19f, 0.24f, 0.95f});
-                renderer.draw_text(font, tex_font, val, 580.0f, y + 5.0f, 0.80f, {0.98f, 0.92f, 0.68f, 1.0f});
-            };
-            draw_cfg(156.0f, "Volume Master:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Master) * 100.0f)) + "%");
-            draw_cfg(198.0f, "Volume Musica:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Music) * 100.0f)) + "%");
-            draw_cfg(240.0f, "Volume SFX:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Sfx) * 100.0f)) + "%");
-            draw_cfg(282.0f, "Volume Ambiente:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Ambient) * 100.0f)) + "%");
-            draw_cfg(324.0f, "Temperatura:", st.use_fahrenheit ? "Fahrenheit (F)" : "Celsius (C)");
-            draw_cfg(366.0f, "Sombras PCF 3D:", st.shadows_enabled ? "Ativadas (ON)" : "Desativadas (OFF)");
-            draw_cfg(408.0f, "Auto-Save:", st.autosave_interval_min == 0 ? "Desativado" : ("A cada " + std::to_string(st.autosave_interval_min) + " min"));
-
-            static const char* TUT_BTNS[4] = {"Tut 1: Inicio", "Tut 2: Sobrev.", "Tut 3: Comida", "Tut 4: Comerc."};
+            const float mx_f = static_cast<float>(st.mouse_x);
+            const float my_f = static_cast<float>(st.mouse_y);
+            chrome.draw_window(renderer, font_md, tex_font_md, 320.0f, 100.0f, 640.0f, 460.0f,
+                               loc.get("mainMenu", "Options", "Options"),
+                               false, false, mx_f, my_f);
+            static const char* OPT_TABS[4] = {"Game", "Video", "Audio", "Input"};
+            static const char* OPT_ICONS[4] = {"ToolOptions", "ToolStatus", "ToolLimits", "ProfessionLaborer"};
             for (int t = 0; t < 4; ++t) {
-                const float bx = 340.0f + static_cast<float>(t) * 150.0f;
-                renderer.draw_rect(bx, 464.0f, 142.0f, 38.0f, {0.22f, 0.34f, 0.24f, 0.95f});
-                renderer.draw_text(font, tex_font, TUT_BTNS[t], bx + 12.0f, 473.0f, 0.74f, {0.95f, 1.0f, 0.95f, 1.0f});
+                chrome.draw_tab(renderer, font_sm, tex_font_sm, 334.0f + static_cast<float>(t) * 78.0f, 132.0f, 74.0f, 34.0f,
+                                OPT_ICONS[t], OPT_TABS[t], st.options_tab == t, false);
             }
+            chrome.draw_panel(renderer, 332.0f, 166.0f, 616.0f, 342.0f, bani::video::PanelStyle::Sunken);
+
+            auto draw_chk = [&](float y, const char* lbl, bool on) {
+                renderer.draw_text(font_sm, tex_font_sm, lbl, 350.0f, y + 4.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 600.0f, y, 26.0f, 24.0f, on ? "X" : "",
+                                   on ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
+            };
+            if (st.options_tab == 0) {
+                draw_chk(180.0f, "Enable edge scrolling", st.edge_scroll);
+                draw_chk(214.0f, "Auto slow-down on disaster", st.auto_slow_disaster);
+                draw_chk(248.0f, "Show Celsius temperatures", !st.use_fahrenheit);
+                draw_chk(282.0f, "Show weather effects", st.show_weather_fx);
+                draw_chk(316.0f, "Show status icons", st.show_status_icons);
+                draw_chk(350.0f, "Pause when not focused", st.pause_unfocused);
+                renderer.draw_text(font_sm, tex_font_sm, "Autosave timer", 350.0f, 390.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 600.0f, 384.0f, 240.0f, 28.0f,
+                                   st.autosave_interval_min == 0 ? "Never" : (std::to_string(st.autosave_interval_min) + " Minutes"), bani::video::ButtonState::Normal, 1.0f);
+            } else if (st.options_tab == 1) {
+                auto draw_dd = [&](float y, const char* lbl, const char* val) {
+                    renderer.draw_text(font_sm, tex_font_sm, lbl, 350.0f, y + 4.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 600.0f, y, 280.0f, 24.0f, val, bani::video::ButtonState::Normal, 1.0f);
+                };
+                draw_dd(180.0f, "Renderer", "DirectX 11");
+                draw_dd(214.0f, "Resolution", "1280x720");
+                draw_dd(248.0f, "Refresh Rate", "60Hz");
+                draw_chk(282.0f, "VSync", st.vsync_on);
+                draw_chk(316.0f, "Fullscreen", st.fullscreen_on);
+                draw_dd(350.0f, "Antialiasing", "4x MSAA");
+                draw_dd(384.0f, "Shadow Resolution", "2048x2048");
+                draw_chk(418.0f, "Shadows Enabled", st.shadows_enabled);
+            } else if (st.options_tab == 2) {
+                auto draw_vol = [&](float y, const char* lbl, float v) {
+                    renderer.draw_text(font_sm, tex_font_sm, lbl, 350.0f, y + 6.0f, 1.0f, {0.90f, 0.90f, 0.86f, 1.0f});
+                    chrome.draw_progress_bar(renderer, font_sm, tex_font_sm, 560.0f, y, 360.0f, 26.0f, v, std::to_string(static_cast<int>(v * 100.0f)));
+                };
+                draw_vol(184.0f, "UI Volume", audio.channel_volume(bani::audio::AudioChannel::Master));
+                draw_vol(228.0f, "Music Volume", audio.channel_volume(bani::audio::AudioChannel::Music));
+                draw_vol(272.0f, "Effect Volume", audio.channel_volume(bani::audio::AudioChannel::Sfx));
+                draw_vol(316.0f, "Ambient Volume", audio.channel_volume(bani::audio::AudioChannel::Ambient));
+            } else {
+                draw_chk(180.0f, "Use Software Mouse", st.sw_mouse);
+                draw_chk(214.0f, "Clip mouse to window", st.clip_mouse);
+                const std::pair<const char*, const char*> binds[7] = {
+                    {"Primary Action", "Mouse 1"}, {"Cancel Action", "Mouse 2"},
+                    {"Mouse Rotate Camera", "Mouse 3"}, {"Menu / Pause", "ESC"},
+                    {"Rotate View Left / Right", "Q / E"}, {"Move Camera", "W A S D"},
+                    {"Professions / TownHall / Trade", "F2 / B / K"},
+                };
+                for (int b = 0; b < 7; ++b) {
+                    const float ry = 252.0f + static_cast<float>(b) * 32.0f;
+                    renderer.draw_text(font_sm, tex_font_sm, binds[b].first, 350.0f, ry + 4.0f, 1.0f, {0.88f, 0.88f, 0.84f, 1.0f});
+                    chrome.draw_button(renderer, font_sm, tex_font_sm, 600.0f, ry, 180.0f, 24.0f, binds[b].second, bani::video::ButtonState::Normal, 1.0f);
+                }
+            }
+            chrome.draw_button(renderer, font_sm, tex_font_sm, 560.0f, 516.0f, 120.0f, 30.0f, "Cancel", bani::video::ButtonState::Normal, 1.0f);
+            chrome.draw_button(renderer, font_sm, tex_font_sm, 690.0f, 516.0f, 120.0f, 30.0f, "Apply", bani::video::ButtonState::Normal, 1.0f);
+            chrome.draw_button(renderer, font_sm, tex_font_sm, 820.0f, 516.0f, 120.0f, 30.0f, "Ok", bani::video::ButtonState::Normal, 1.0f);
         }
 
-        // 7. Phase 6: 36 Achievements Gallery (V)
+        // 7. Phase 23: 36 Achievements Gallery (9-Slice)
         if (st.show_achievements && !st.show_menu) {
-            renderer.draw_rect(200.0f, 86.0f, 880.0f, 494.0f, {0.07f, 0.08f, 0.10f, 0.96f});
-            renderer.draw_rect(200.0f, 86.0f, 880.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
-            renderer.draw_text(font, tex_font, "Conquistas Banished (" + std::to_string(sim.unlocked_achievement_count()) + "/" +
-                               std::to_string(sim.achievements().size()) + ") (V)", 218.0f, 94.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
-            renderer.draw_rect(1044.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
-            renderer.draw_text(font, tex_font, "X", 1052.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+            chrome.draw_window(renderer, font_md, tex_font_md, 200.0f, 86.0f, 880.0f, 494.0f,
+                               "Achievements (" + std::to_string(sim.unlocked_achievement_count()) + "/" +
+                               std::to_string(sim.achievements().size()) + ")",
+                               false, false, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
             const auto& achs = sim.achievements();
             for (size_t i = 0; i < achs.size() && i < 36; ++i) {
                 const int col = static_cast<int>(i) / 18;
                 const int row = static_cast<int>(i) % 18;
                 const float ax = 216.0f + static_cast<float>(col) * 428.0f;
                 const float ay = 132.0f + static_cast<float>(row) * 24.0f;
-                renderer.draw_text(font, tex_font, std::string(achs[i].unlocked ? "[OK] " : "[  ] ") + achs[i].title,
-                                   ax, ay, 0.70f,
+                renderer.draw_text(font_sm, tex_font_sm, std::string(achs[i].unlocked ? "[OK] " : "[  ] ") + achs[i].title,
+                                   ax, ay, 1.0f,
                                    achs[i].unlocked ? bani::video::Color4{0.62f, 0.98f, 0.56f, 1.0f}
                                                     : bani::video::Color4{0.76f, 0.78f, 0.82f, 1.0f});
             }
@@ -3649,54 +4407,75 @@ int main(int argc, char** argv) {
 
         // 8. Phase 6: Help Encyclopedia (F1)
         if (st.show_help && !st.show_menu) {
-            renderer.draw_rect(220.0f, 86.0f, 840.0f, 474.0f, {0.07f, 0.08f, 0.10f, 0.96f});
-            renderer.draw_rect(220.0f, 86.0f, 840.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
-            renderer.draw_text(font, tex_font, "Enciclopedia & Ajuda Banished (F1)", 238.0f, 94.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
-            renderer.draw_rect(1024.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
-            renderer.draw_text(font, tex_font, "X", 1032.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+            chrome.draw_window(renderer, font_md, tex_font_md, 220.0f, 86.0f, 840.0f, 474.0f,
+                               "Banished Help (F1)", false, false, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
             for (size_t i = 0; i < st.help_topics.size(); ++i) {
-                renderer.draw_text(font, tex_font, std::to_string(i + 1) + ". " + st.help_topics[i],
-                                   244.0f, 140.0f + static_cast<float>(i) * 34.0f, 0.82f, {0.90f, 0.94f, 0.96f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, std::to_string(i + 1) + ". " + st.help_topics[i],
+                                   244.0f, 140.0f + static_cast<float>(i) * 34.0f, 1.0f, {0.90f, 0.94f, 0.96f, 1.0f});
             }
         }
 
-        // 9. Active Tutorial Goal Tracker Banner
+        // 9. Active Tutorial Goal Tracker Banner + Event Notification Dock (Capturar16.PNG)
         if (sim.tutorial().active && !st.show_menu) {
-            renderer.draw_rect(16.0f, 76.0f, 520.0f, 54.0f, {0.08f, 0.12f, 0.16f, 0.92f});
-            renderer.draw_rect(16.0f, 76.0f, 520.0f, 2.0f, {0.96f, 0.82f, 0.30f, 0.95f});
-            renderer.draw_text(font, tex_font, sim.tutorial().scenario_title, 26.0f, 82.0f, 0.78f, {0.98f, 0.90f, 0.56f, 1.0f});
-            renderer.draw_text(font, tex_font, sim.tutorial().step_goal, 26.0f, 104.0f, 0.74f, {0.90f, 0.96f, 0.92f, 1.0f});
+            chrome.draw_panel(renderer, 16.0f, 76.0f, 520.0f, 54.0f, bani::video::PanelStyle::Dialog);
+            renderer.draw_text(font_sm, tex_font_sm, sim.tutorial().scenario_title, 26.0f, 82.0f, 1.0f, {0.98f, 0.90f, 0.56f, 1.0f});
+            renderer.draw_text(font_sm, tex_font_sm, sim.tutorial().step_goal, 26.0f, 104.0f, 1.0f, {0.90f, 0.96f, 0.92f, 1.0f});
+        }
+        if (!st.on_title_screen && !st.show_menu) {
+            // Event Notification Dock attached to the left of the main toolbar (Capturar16.PNG)
+            struct AlertTile { const char* icon; bani::video::Color4 bg; };
+            std::vector<AlertTile> alerts;
+            if (sim.trader_boat().docked) alerts.push_back({"BuildTradingPost", {0.16f, 0.22f, 0.44f, 0.96f}});
+            if (res.food < 100)           alerts.push_back({"FoodSmall",        {0.48f, 0.14f, 0.14f, 0.96f}});
+            if (res.firewood < 25)        alerts.push_back({"FirewoodSmall",    {0.48f, 0.14f, 0.14f, 0.96f}});
+            if (sim.pending_nomads() > 0) alerts.push_back({"BuildHostel",      {0.44f, 0.34f, 0.14f, 0.96f}});
+            if (!alerts.empty() && !st.toolbar.empty()) {
+                const float ax0 = st.toolbar[0].x - 10.0f - static_cast<float>(alerts.size()) * 40.0f;
+                const float ay0 = st.toolbar[0].y;
+                chrome.draw_panel(renderer, ax0 - 4.0f, ay0 - 4.0f, static_cast<float>(alerts.size()) * 40.0f + 8.0f, 44.0f, bani::video::PanelStyle::Dialog);
+                for (size_t i = 0; i < alerts.size(); ++i) {
+                    const float tx = ax0 + static_cast<float>(i) * 40.0f;
+                    renderer.draw_rect(tx, ay0, 36.0f, 36.0f, alerts[i].bg);
+                    chrome.draw_icon(renderer, alerts[i].icon, tx + 6.0f, ay0 + 6.0f, 24.0f);
+                }
+            }
         }
 
-        // 10. Authentic Banished Startup Main Menu (Dialog\MainMenu floating over live orbiting 3D village!)
+        // 10. Authentic Banished Startup Main Menu (orig_01_mainmenu.png + Capturar.PNG)
         if (st.on_title_screen && !st.show_menu && !st.show_new_game && !st.show_options && !st.show_achievements) {
-            renderer.draw_rect(0.0f, 0.0f, 1280.0f, 720.0f, {0.0f, 0.0f, 0.0f, 0.24f});
+            // Top & bottom dark vignette bands
+            renderer.draw_rect(0.0f, 0.0f, 1280.0f, 92.0f, {0.02f, 0.02f, 0.02f, 0.88f});
+            renderer.draw_rect(0.0f, 646.0f, 1280.0f, 74.0f, {0.02f, 0.02f, 0.02f, 0.88f});
             const std::string title = loc.get("mainMenu", "Title", "Banished");
-            const float tw = bani::video::D3D11Renderer::measure_text_width(font_lg, title, 1.35f);
-            // Subtle shadow + rich gold Banished title
-            renderer.draw_text(font_lg, tex_font_lg, title, (1280.0f - tw) * 0.5f + 3.0f, 118.0f + 3.0f, 1.35f, {0.04f, 0.03f, 0.02f, 0.90f});
-            renderer.draw_text(font_lg, tex_font_lg, title, (1280.0f - tw) * 0.5f, 118.0f, 1.35f, {0.98f, 0.82f, 0.24f, 1.0f});
+            const float tw = bani::video::D3D11Renderer::measure_text_width(font_lg, title, 1.45f);
+            renderer.draw_text(font_lg, tex_font_lg, title, (1280.0f - tw) * 0.5f + 3.0f, 32.0f + 3.0f, 1.45f, {0.04f, 0.03f, 0.02f, 0.92f});
+            renderer.draw_text(font_lg, tex_font_lg, title, (1280.0f - tw) * 0.5f, 32.0f, 1.45f, {0.98f, 0.80f, 0.18f, 1.0f});
 
-            chrome.draw_panel(renderer, 490.0f, 248.0f, 300.0f, 404.0f, bani::video::PanelStyle::Dialog);
-            const std::string labels[7] = {
-                loc.get("mainMenu", "NewGame", "New"),
-                loc.get("mainMenu", "Resume", "Resume"),
-                loc.get("mainMenu", "LoadGame", "Load"),
-                loc.get("mainMenu", "Tutorial", "Tutorial"),
-                loc.get("mainMenu", "Achievement", "Achievements"),
-                loc.get("mainMenu", "Mod", "Mods"),
-                loc.get("mainMenu", "Options", "Options"),
+            // Soft dark backdrop card (Capturar.PNG)
+            renderer.draw_rect(496.0f, 248.0f, 288.0f, 396.0f, {0.06f, 0.05f, 0.04f, 0.66f});
+            const std::pair<std::string, const char*> items[7] = {
+                {loc.get("mainMenu", "NewGame", "New"),          "ToolStatus"},
+                {loc.get("mainMenu", "Resume", "Resume"),        "ToolStorage"},
+                {loc.get("mainMenu", "LoadGame", "Load"),        "ToolTownHall"},
+                {loc.get("mainMenu", "Tutorial", "Tutorials"),   "ToolHelp"},
+                {loc.get("mainMenu", "Achievement", "Achievements"), "StarFilled"},
+                {loc.get("mainMenu", "Mod", "Mods"),             "ToolOptions"},
+                {loc.get("mainMenu", "Options", "Options"),      "ToolOptions"},
             };
             for (int i = 0; i < 7; ++i) {
-                const float by = 268.0f + static_cast<float>(i) * 46.0f;
+                const float by = 260.0f + static_cast<float>(i) * 46.0f;
                 const bool hov = (st.mouse_x >= 516 && st.mouse_x <= 764 && st.mouse_y >= by && st.mouse_y <= by + 38.0f);
                 chrome.draw_button(renderer, font_md, tex_font_md, 516.0f, by, 248.0f, 38.0f,
-                                   labels[i], hov ? bani::video::ButtonState::Hover : bani::video::ButtonState::Normal, 1.0f);
+                                   items[i].first, hov ? bani::video::ButtonState::Hover : bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_icon(renderer, items[i].second, 526.0f, by + 9.0f, 20.0f);
             }
-            const bool qhov = (st.mouse_x >= 516 && st.mouse_x <= 764 && st.mouse_y >= 596 && st.mouse_y <= 634);
-            chrome.draw_button(renderer, font_md, tex_font_md, 516.0f, 596.0f, 248.0f, 38.0f,
-                               loc.get("mainMenu", "Quit", "Quit"),
+            const bool qhov = (st.mouse_x >= 516 && st.mouse_x <= 764 && st.mouse_y >= 592 && st.mouse_y <= 630);
+            chrome.draw_button(renderer, font_md, tex_font_md, 516.0f, 592.0f, 248.0f, 38.0f,
+                               loc.get("mainMenu", "Quit", "Exit"),
                                qhov ? bani::video::ButtonState::Hover : bani::video::ButtonState::Normal, 1.0f);
+            chrome.draw_icon(renderer, "ToolClose", 526.0f, 601.0f, 20.0f);
+            renderer.draw_text(font_sm, tex_font_sm, "Banished Reconstructed C++17 / Direct3D 11 - Build 160521 Compatible",
+                               418.0f, 676.0f, 1.0f, {0.92f, 0.78f, 0.28f, 0.92f});
         }
 
         renderer.end_frame(!smoke_test);

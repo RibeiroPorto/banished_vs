@@ -220,6 +220,202 @@ bool UiChrome::draw_sprite(D3D11Renderer& r, const std::string& name,
     return true;
 }
 
+void UiChrome::draw_icon(D3D11Renderer& r, const std::string& name,
+                         float x, float y, float sz, const Color4& tint) const {
+    if (name.empty()) return;
+    if (draw_sprite(r, name, x, y, sz, sz, tint)) return;
+
+    // Smart alias fallbacks into official Dialog\SpriteSheet sprites
+    auto try_alias = [&](std::initializer_list<const char*> alts) -> bool {
+        for (const char* a : alts) {
+            if (draw_sprite(r, a, x, y, sz, sz, tint)) return true;
+        }
+        return false;
+    };
+
+    if (name == "LogSmall")          { if (try_alias({"Log", "ResourceLog", "BuildForester"})) return; }
+    else if (name == "StoneSmall")   { if (try_alias({"Stone", "ResourceStone", "BuildQuarry"})) return; }
+    else if (name == "IronSmall")    { if (try_alias({"Iron", "ResourceIron", "BuildMine"})) return; }
+    else if (name == "CoalSmall")    { if (try_alias({"Coal", "ResourceCoal", "IronSmall", "BuildMine"})) return; }
+    else if (name == "FirewoodSmall"){ if (try_alias({"Firewood", "ResourceFirewood", "BuildWoodCutter"})) return; }
+    else if (name == "HerbSmall")    { if (try_alias({"Herbs", "ResourceHerb", "BuildHerbalist"})) return; }
+    else if (name == "AleSmall")     { if (try_alias({"Ale", "Alcohol", "BuildTavern"})) return; }
+    else if (name == "ToolSmall" || name == "IronToolSmall" || name == "SteelToolSmall") {
+        if (try_alias({"ToolSmall", "Tool", "IronTool", "ProfessionToolMaker", "BuildBlacksmith"})) return;
+    } else if (name == "CoatSmall" || name == "LeatherCoatSmall" || name == "WoolCoatSmall" || name == "WarmCoatSmall") {
+        if (try_alias({"CoatSmall", "Coat", "ProfessionTailor", "BuildTailor"})) return;
+    } else if (name == "LeatherSmall" || name == "WoolSmall") {
+        if (try_alias({"Leather", "Wool", "CoatSmall", "ProfessionHunter"})) return;
+    } else if (name.find("Small") != std::string::npos) {
+        // Food items fallback to FoodSmall / BuildCropField with subtle semantic tint
+        if (try_alias({"FoodSmall", "Food", "BuildField"})) return;
+    }
+
+    // Crisp colored mini-emblem fallback so NO icon is ever missing or invisible
+    uint32_t hsh = 2166136261u;
+    for (char c : name) { hsh ^= static_cast<uint8_t>(c); hsh *= 16777619u; }
+    const Color4 col{
+        0.38f + 0.45f * static_cast<float>((hsh) & 0xFF) / 255.0f,
+        0.36f + 0.45f * static_cast<float>((hsh >> 8) & 0xFF) / 255.0f,
+        0.32f + 0.45f * static_cast<float>((hsh >> 16) & 0xFF) / 255.0f,
+        0.95f * tint.a
+    };
+    r.draw_rect(x + 1.0f, y + 1.0f, sz - 2.0f, sz - 2.0f, {0.08f, 0.07f, 0.06f, 0.9f});
+    r.draw_rect(x + 2.0f, y + 2.0f, sz - 4.0f, sz - 4.0f, col);
+}
+
+void UiChrome::draw_progress_bar(D3D11Renderer& r, const asset::Font& font, const GpuTexture& font_tex,
+                                 float x, float y, float w, float h, float ratio01,
+                                 const std::string& label, const Color4& fill_col) const {
+    const float pct = std::clamp(ratio01, 0.0f, 1.0f);
+    draw_panel(r, x, y, w, h, PanelStyle::Sunken);
+    if (pct > 0.001f) {
+        const float fw = std::max(2.0f, (w - 4.0f) * pct);
+        r.draw_rect(x + 2.0f, y + 2.0f, fw, h - 4.0f, fill_col);
+        r.draw_rect(x + 2.0f, y + 2.0f, fw, 2.0f, {1.0f, 0.92f, 0.58f, 0.55f});
+    }
+    if (!label.empty() && font_tex.valid()) {
+        const float tw = D3D11Renderer::measure_text_width(font, label, 1.0f);
+        const float th = static_cast<float>(font.font_size());
+        const float tx = x + std::max(6.0f, (w - tw) * 0.5f);
+        const float ty = y + (h - th) * 0.5f - 1.0f;
+        r.draw_text(font, font_tex, label, tx + 1.0f, ty + 1.0f, 1.0f, {0.05f, 0.04f, 0.03f, 0.92f});
+        r.draw_text(font, font_tex, label, tx, ty, 1.0f, {0.96f, 0.94f, 0.88f, 1.0f});
+    }
+}
+
+void UiChrome::draw_spinner(D3D11Renderer& r, const asset::Font& font, const GpuTexture& font_tex,
+                            float x, float y, float w, float h, const std::string& text,
+                            float mx, float my, RectF* out_up, RectF* out_down, bool enabled) const {
+    const float btn_w = 16.0f;
+    const float box_w = std::max(18.0f, w - btn_w);
+    draw_panel(r, x, y, box_w, h, PanelStyle::Sunken);
+    if (font_tex.valid()) {
+        const float th = static_cast<float>(font.font_size());
+        r.draw_text(font, font_tex, text, x + 5.0f, y + (h - th) * 0.5f - 1.0f, 1.0f,
+                    enabled ? Color4{0.94f, 0.92f, 0.86f, 1.0f} : Color4{0.55f, 0.53f, 0.50f, 1.0f});
+    }
+    const RectF rc_up{x + box_w, y, btn_w, h * 0.5f};
+    const RectF rc_dn{x + box_w, y + h * 0.5f, btn_w, h * 0.5f};
+    const ButtonState ust = !enabled ? ButtonState::Disabled : (rc_up.contains(mx, my) ? ButtonState::Hover : ButtonState::Normal);
+    const ButtonState dst = !enabled ? ButtonState::Disabled : (rc_dn.contains(mx, my) ? ButtonState::Hover : ButtonState::Normal);
+    draw_button(r, font, font_tex, rc_up.x, rc_up.y, rc_up.w, rc_up.h, "^", ust, 0.72f);
+    draw_button(r, font, font_tex, rc_dn.x, rc_dn.y, rc_dn.w, rc_dn.h, "v", dst, 0.72f);
+    if (out_up) *out_up = rc_up;
+    if (out_down) *out_down = rc_dn;
+}
+
+void UiChrome::draw_tab(D3D11Renderer& r, const asset::Font& font, const GpuTexture& font_tex,
+                        float x, float y, float w, float h,
+                        const std::string& icon_name, const std::string& label,
+                        bool active, bool hovered) const {
+    const Color4 bg = active  ? Color4{0.28f, 0.25f, 0.21f, 0.98f}
+                    : hovered ? Color4{0.24f, 0.21f, 0.18f, 0.96f}
+                              : Color4{0.17f, 0.15f, 0.13f, 0.94f};
+    const float top_off = active ? 0.0f : 2.0f;
+    r.draw_rect(x, y + top_off, w, h - top_off + (active ? 2.0f : 0.0f), bg);
+    const Color4 bdr = active ? Color4{0.58f, 0.50f, 0.36f, 0.95f} : Color4{0.34f, 0.30f, 0.25f, 0.90f};
+    r.draw_rect(x, y + top_off, w, 1.5f, bdr);
+    r.draw_rect(x, y + top_off, 1.5f, h - top_off, bdr);
+    r.draw_rect(x + w - 1.5f, y + top_off, 1.5f, h - top_off, bdr);
+    if (!active) r.draw_rect(x, y + h - 1.0f, w, 1.0f, {0.10f, 0.09f, 0.08f, 0.95f});
+
+    float tx = x + 6.0f;
+    if (!icon_name.empty()) {
+        draw_icon(r, icon_name, x + 5.0f, y + top_off + (h - top_off - 14.0f) * 0.5f, 14.0f,
+                  active ? Color4{1.0f, 0.96f, 0.86f, 1.0f} : Color4{0.78f, 0.76f, 0.72f, 0.95f});
+        tx = x + 22.0f;
+    }
+    if (font_tex.valid()) {
+        const float th = static_cast<float>(font.font_size());
+        r.draw_text(font, font_tex, label, tx, y + top_off + (h - top_off - th) * 0.5f - 1.0f, 1.0f,
+                    active ? Color4{0.98f, 0.94f, 0.82f, 1.0f} : Color4{0.78f, 0.76f, 0.72f, 1.0f});
+    }
+}
+
+void UiChrome::draw_icon_button(D3D11Renderer& r, const asset::Font& font, const GpuTexture& font_tex,
+                                float x, float y, float w, float h,
+                                const std::string& icon_name, const std::string& label,
+                                ButtonState state) const {
+    draw_button(r, font, font_tex, x, y, w, h, "", state, 1.0f);
+    const float isz = std::min(w * 0.52f, h * 0.48f);
+    const Color4 itint = (state == ButtonState::Disabled) ? Color4{0.42f, 0.40f, 0.38f, 0.85f}
+                       : (state == ButtonState::Pressed)  ? Color4{1.0f, 0.96f, 0.75f, 1.0f}
+                                                          : Color4{0.95f, 0.94f, 0.90f, 1.0f};
+    if (!icon_name.empty()) {
+        draw_icon(r, icon_name, x + (w - isz) * 0.5f, y + 6.0f, isz, itint);
+    }
+    if (!label.empty() && font_tex.valid()) {
+        const float tw = D3D11Renderer::measure_text_width(font, label, 1.0f);
+        const float th = static_cast<float>(font.font_size());
+        r.draw_text(font, font_tex, label, x + std::max(3.0f, (w - tw) * 0.5f), y + h - th - 5.0f, 1.0f,
+                    (state == ButtonState::Disabled) ? Color4{0.50f, 0.48f, 0.45f, 1.0f}
+                                                     : Color4{0.93f, 0.90f, 0.84f, 1.0f});
+    }
+}
+
+void UiChrome::draw_line_graph(D3D11Renderer& r, const asset::Font& font, const GpuTexture& font_tex,
+                               float x, float y, float w, float h,
+                               const std::vector<GraphSeries>& series,
+                               const std::string& x_left_label,
+                               const std::string& x_right_label) const {
+    draw_panel(r, x, y, w, h, PanelStyle::Sunken);
+    const float pad_l = 44.0f, pad_r = 12.0f, pad_t = 12.0f, pad_b = 22.0f;
+    const float gx = x + pad_l;
+    const float gy = y + pad_t;
+    const float gw = std::max(20.0f, w - pad_l - pad_r);
+    const float gh = std::max(20.0f, h - pad_t - pad_b);
+
+    float max_v = 10.0f;
+    for (const auto& s : series) {
+        if (!s.visible) continue;
+        for (float v : s.values) max_v = std::max(max_v, v);
+    }
+    // Round up to a clean Y-axis ceiling (e.g. 50, 100, 200, 400, 1000, ...)
+    const float mag = std::pow(10.0f, std::floor(std::log10(max_v)));
+    const float nice = std::ceil(max_v / mag) * mag;
+    max_v = std::max(10.0f, nice);
+
+    // Horizontal grid lines + Y-axis labels (4 intervals)
+    for (int i = 0; i <= 4; ++i) {
+        const float t = static_cast<float>(i) / 4.0f;
+        const float ly = gy + gh * (1.0f - t);
+        r.draw_rect(gx, ly, gw, 1.0f, {0.36f, 0.34f, 0.31f, 0.70f});
+        if (font_tex.valid()) {
+            const int tick_v = static_cast<int>(std::round(max_v * t));
+            r.draw_text(font, font_tex, std::to_string(tick_v), x + 5.0f, ly - 7.0f, 1.0f, {0.78f, 0.76f, 0.72f, 1.0f});
+        }
+    }
+    r.draw_rect(gx, gy, 1.0f, gh, {0.48f, 0.45f, 0.40f, 0.85f});
+    if (font_tex.valid()) {
+        r.draw_text(font, font_tex, x_left_label, gx, gy + gh + 4.0f, 1.0f, {0.80f, 0.78f, 0.72f, 1.0f});
+        const float rw = D3D11Renderer::measure_text_width(font, x_right_label, 1.0f);
+        r.draw_text(font, font_tex, x_right_label, gx + gw - rw, gy + gh + 4.0f, 1.0f, {0.80f, 0.78f, 0.72f, 1.0f});
+    }
+
+    // Draw each visible polyline as crisp 2px segments
+    for (const auto& s : series) {
+        if (!s.visible || s.values.empty()) continue;
+        const size_t n = s.values.size();
+        if (n == 1) {
+            const float py = gy + gh * (1.0f - std::clamp(s.values[0] / max_v, 0.0f, 1.0f));
+            r.draw_rect(gx, py - 1.0f, gw, 2.0f, s.color);
+            continue;
+        }
+        for (size_t i = 0; i + 1 < n; ++i) {
+            const float x0 = gx + gw * (static_cast<float>(i) / static_cast<float>(n - 1));
+            const float x1 = gx + gw * (static_cast<float>(i + 1) / static_cast<float>(n - 1));
+            const float y0 = gy + gh * (1.0f - std::clamp(s.values[i] / max_v, 0.0f, 1.0f));
+            const float y1 = gy + gh * (1.0f - std::clamp(s.values[i + 1] / max_v, 0.0f, 1.0f));
+            const int steps = std::max(2, static_cast<int>(std::hypot(x1 - x0, y1 - y0) * 0.5f));
+            for (int k = 0; k <= steps; ++k) {
+                const float f = static_cast<float>(k) / static_cast<float>(steps);
+                r.draw_rect(x0 + (x1 - x0) * f - 1.0f, y0 + (y1 - y0) * f - 1.0f, 2.0f, 2.0f, s.color);
+            }
+        }
+    }
+}
+
 void UiChrome::draw_five_meter(D3D11Renderer& r, float x, float y, float icon_sz, float value01, bool hearts) const {
     const float clamped = std::clamp(value01, 0.0f, 1.0f) * 5.0f;
     const asset::SpriteRect* sp_f = hearts ? sp_heart_full_  : sp_star_full_;

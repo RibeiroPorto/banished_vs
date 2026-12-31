@@ -124,6 +124,47 @@ struct ResourceLimits {
     int coats = 100;
     int herbs = 100;
     int ale = 100;
+    int textiles = 200;
+};
+
+// Phase 22: Full Itemized Resource Catalog (matches TownHall -> Inventory, StorageBarn, Market, TradingPost)
+enum class ItemId : uint8_t {
+    Log = 0, Stone, Iron, Coal, Firewood, Herbs, Ale, Leather, Wool,
+    IronTool, SteelTool, HideCoat, WoolCoat, WarmCoat,
+    // Protein (14..19)
+    Beef, Venison, Chicken, Mutton, Eggs, Fish,
+    // Grain (20..21)
+    Wheat, Corn,
+    // Vegetable (22..30)
+    Bean, Cabbage, Pepper, Potato, Pumpkin, Squash, Mushroom, Onions, Roots,
+    // Fruit / Nuts (31..39)
+    Berries, Apple, Cherry, Chestnut, Peach, Pear, Pecan, Plum, Walnut,
+    Count
+};
+
+// 11 Production categories matching TownHall -> Production (Capturar3.PNG)
+enum class ResourceCategory : uint8_t {
+    Logs = 0, Stone = 1, Iron = 2, Fuel = 3, Tools = 4, Food = 5,
+    Herbs = 6, Clothes = 7, Alcohol = 8, Coal = 9, Textiles = 10,
+    Count = 11
+};
+
+struct ItemInfo {
+    ItemId id = ItemId::Log;
+    const char* name = "";
+    const char* icon_sprite = "";
+    int trade_value = 1;
+    ResourceCategory category = ResourceCategory::Logs;
+    int8_t food_group = -1; // -1=non-food, 0=protein, 1=grain, 2=veg, 3=fruit
+    bool stockpile_item = false;
+};
+
+enum class AutoPurchaseMode : uint8_t { Never = 0, OnArrive = 1, OnLeave = 2 };
+enum class OrderFrequency : uint8_t { Never = 0, Once = 1, EveryVisit = 2 };
+
+struct AutoPurchaseRule {
+    ResourceCategory category = ResourceCategory::Logs;
+    int desired_count = 0;
 };
 
 struct NewGameSettings {
@@ -139,6 +180,9 @@ struct NewGameSettings {
 struct HistorySample {
     int year = 1;
     int population = 0;
+    int adults = 0;
+    int students = 0;
+    int children = 0;
     int food = 0;
     int logs = 0;
     int firewood = 0;
@@ -146,6 +190,9 @@ struct HistorySample {
     int iron = 0;
     int tools = 0;
     int coats = 0;
+    std::array<int, static_cast<size_t>(ResourceCategory::Count)> stock{};
+    std::array<int, static_cast<size_t>(ResourceCategory::Count)> used{};
+    std::array<int, static_cast<size_t>(ResourceCategory::Count)> produced{};
     int avg_health = 100;
     int avg_happiness = 85;
 };
@@ -239,9 +286,25 @@ struct Building {
     int delivered_stone = 0;  // Stone hauled to site so far
     int delivered_iron = 0;   // Iron hauled to site so far
     int target_workers = 1;   // Per-building worker allocation (Dialog\Work_workersUpDown)
-    int season_produced = 0;  // Units produced in current year (Dialog\Work)
-    int prev_year_produced = 0; // Units produced in previous year (Dialog\Work)
+    int assigned_workers = 0; // Actual citizens assigned to THIS building by reconcile_workforce()
+    int clear_total = 0;      // Trees/rocks/iron initially blocking footprint (Dialog\Build Remove card)
+    int clear_done = 0;       // Trees/rocks/iron cleared so far
+    int initial_yield = 0;    // Starting deposit for IronMine / Quarry (% remaining bar)
+    int season_produced = 0;  // Units produced in current year (Dialog\Work / Cycle popup)
+    int prev_year_produced = 0; // Units produced in previous year (Dialog\Work / Cycle popup)
     int pasture_max_animals = 10; // Slider limit for Pasture herd size (Dialog\Pasture_slider)
+    int8_t pasture_species = -1;  // -1=empty/unset, 0=Cattle, 1=Sheep, 2=Chicken
+    int storage_capacity = 0;     // Per-building item capacity (StorageBarn, StockPile, Market, TradingPost, Houses)
+    std::array<int, static_cast<size_t>(ItemId::Count)> inventory{}; // Per-building itemized inventory
+    int storage_used() const {
+        int sum = 0;
+        for (int q : inventory) sum += q;
+        return sum;
+    }
+    float storage_fill_ratio() const {
+        if (storage_capacity <= 0) return 0.0f;
+        return std::min(1.0f, static_cast<float>(storage_used()) / static_cast<float>(storage_capacity));
+    }
     bool needs_resources() const {
         return delivered_logs < cost_logs || delivered_stone < cost_stone || delivered_iron < cost_iron;
     }
@@ -351,7 +414,11 @@ struct Citizen {
     CitizenJob job = CitizenJob::Laborer;
     CitizenTask task = CitizenTask::Idle;
     uint32_t home_id = 0;
+    uint32_t workplace_id = 0; // Assigned workplace building ID (for Citizen Workplace button & Pathing 3D arrows)
     uint32_t target_id = 0;
+    uint8_t coat_tier = 1;     // 0=None, 1=Fair (Hide/Wool), 2=Warm
+    uint8_t tool_tier = 1;     // 0=None, 1=Iron, 2=Steel
+    std::array<int, static_cast<size_t>(ItemId::Count)> inventory{}; // Items currently carried by citizen
     float action_timer = 0.0f;
     float anim_time = 0.0f;
 
@@ -463,24 +530,73 @@ public:
     // Phase 19-20: Per-building worker/harvest/pasture controls & Official Value-Based Economy (RawMaterial*_value.crs)
     bool adjust_building_workers(uint32_t building_id, int delta);
     bool harvest_now(uint32_t building_id);
+    bool cut_orchard(uint32_t building_id);
     bool set_pasture_limit(uint32_t building_id, int max_animals);
     bool split_pasture(uint32_t building_id);
+    bool empty_pasture(uint32_t building_id);
+    bool select_pasture_species(uint32_t building_id, int8_t species);
+    int deliver_purchased_livestock(uint8_t species, int count);
     int pasture_animal_count(uint32_t building_id) const;
-    static int trade_value(int item_id); // 0=Food:1,1=Log:2,2=Firewood:4,3=Herb:4,4=Iron:5,5=Coal:6,6=Stone:7,7=Tool:8,8=Ale:8,9=Coat:15,10=WarmCoat:20,11=CropSeed:2500,12=OrchardSeed:2500,13=Livestock:600
+    static int trade_value(int item_id); // Legacy 0..13 index
     static const char* trade_item_name(int item_id);
     int trading_post_stock(int item_id) const;
     bool transfer_trading_post_stock(int item_id, int delta);
     bool execute_value_trade(int buy_item, int buy_qty, int sell_item, int sell_qty, bool is_order = false);
     bool dismiss_trader_boat();
 
+    // Phase 21-25: Itemized Inventory, Category History, Authentic Professions & 4-Tab Trading Post
+    static const ItemInfo& item_info(ItemId id);
+    static const char* category_name(ResourceCategory cat);
+    static const char* category_icon(ResourceCategory cat);
+    int item_count_global(ItemId id, int filter_mode = 3) const; // 0=Storage, 1=Homes, 2=TradePosts, 3=All
+    int category_current(ResourceCategory cat) const;
+    int category_limit(ResourceCategory cat) const;
+    void adjust_category_limit(ResourceCategory cat, int delta);
+    int category_used_cur(ResourceCategory cat) const;
+    int category_produced_cur(ResourceCategory cat) const;
+    int category_used_years(ResourceCategory cat, int years) const;
+    int category_produced_years(ResourceCategory cat, int years) const;
+
+    // Trading Post 4-Tab API (Inventory, Trade, Purchase, Orders)
+    int trade_desired(ItemId id) const;
+    void adjust_trade_desired(ItemId id, int delta);
+    int trade_post_item_count(ItemId id) const;
+    int merchant_item_count(ItemId id) const;
+    int merchant_livestock_count(uint8_t species) const;
+    bool execute_itemized_trade(const std::array<int, static_cast<size_t>(ItemId::Count)>& buy_items,
+                                const std::array<int, 3>& buy_livestock,
+                                int buy_crop_seed, int buy_orchard_seed,
+                                const std::array<int, static_cast<size_t>(ItemId::Count)>& sell_items);
+    AutoPurchaseMode auto_purchase_mode() const { return auto_purchase_mode_; }
+    void set_auto_purchase_mode(AutoPurchaseMode m) { auto_purchase_mode_ = m; auto_purchase_ = (m != AutoPurchaseMode::Never); }
+    const std::vector<AutoPurchaseRule>& auto_purchase_rules() const { return auto_purchase_rules_; }
+    void adjust_auto_purchase_rule(size_t idx, int delta);
+    void move_auto_purchase_rule(size_t idx, int dir);
+    OrderFrequency order_frequency() const { return order_frequency_; }
+    void set_order_frequency(OrderFrequency f) { order_frequency_ = f; }
+    bool is_order_item_selected(int slot) const { return slot >= 0 && slot < 16 ? order_selected_[static_cast<size_t>(slot)] : false; }
+    void toggle_order_item(int slot) { if (slot >= 0 && slot < 16) order_selected_[static_cast<size_t>(slot)] = !order_selected_[static_cast<size_t>(slot)]; }
+
     // Selection helpers (returns building id at (wx, wy), or 0 if none)
     uint32_t find_building_at(float wx, float wy) const;
     const Building* find_building_by_id(uint32_t id) const;
 
-    // Professions management (mirrors Banished F2 Professions dialog)
+    // Professions management (mirrors Banished F2 Professions & TownHall Overview)
     static const char* job_name(CitizenJob job);
     int profession_count(CitizenJob job) const;
+    int profession_job_slots(CitizenJob job) const;
+    int profession_location_count(CitizenJob job) const;
+    uint32_t next_building_for_job(CitizenJob job, uint32_t after_id = 0) const;
     bool adjust_profession(CitizenJob job, int delta);
+    void reconcile_workforce();
+
+    // TownHall Overview exact demographic counters
+    int adult_count() const;
+    int child_count() const;
+    int home_count() const;
+    int family_count() const;
+    int clothed_percent() const;
+    int educated_percent() const;
 
     // Inspection helper (returns formatted description of building or citizen near (wx, wy))
     std::string inspect_at(float wx, float wy) const;
@@ -569,6 +685,10 @@ private:
     void consume_food(int amount);
     void add_tools(bool steel, int amount);
     void add_coats(int tier, int amount);
+    void deposit_item(ItemId id, int amount, uint32_t preferred_building_id = 0);
+    int withdraw_item(ItemId id, int amount);
+    void sync_resources_from_storage();
+    void init_building_storage_capacity(Building& b);
     void update_citizen(Citizen& c, float dt);
     void update_wildlife(Wildlife& w, float dt);
     void update_livestock(Livestock& a, float dt);
@@ -596,7 +716,17 @@ private:
     std::vector<Livestock> livestock_;
     std::vector<std::string> event_log_;
     std::vector<GameEvent> rich_events_;
-    std::array<int, 11> trade_post_inv_{}; // TradingPost dock inventory stocked by Traders (0..10)
+    std::array<int, 11> trade_post_inv_{}; // Legacy TradingPost dock inventory (0..10)
+    std::array<int, static_cast<size_t>(CitizenJob::Count)> profession_targets_{};
+    std::array<int, static_cast<size_t>(ResourceCategory::Count)> cur_cat_used_{};
+    std::array<int, static_cast<size_t>(ResourceCategory::Count)> cur_cat_produced_{};
+    std::array<int, static_cast<size_t>(ItemId::Count)> trade_desired_{};
+    std::array<int, static_cast<size_t>(ItemId::Count)> merchant_stock_{};
+    std::array<int, 3> merchant_livestock_{};
+    AutoPurchaseMode auto_purchase_mode_ = AutoPurchaseMode::Never;
+    std::vector<AutoPurchaseRule> auto_purchase_rules_;
+    OrderFrequency order_frequency_ = OrderFrequency::Never;
+    std::array<bool, 16> order_selected_{};
     TerrainStyle terrain_style_ = TerrainStyle::Valleys;
     TraderBoatState trader_boat_;
     TornadoState tornado_;
