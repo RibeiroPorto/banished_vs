@@ -15,10 +15,10 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
 
 ### 1. Subsistema de Arquivos, Mods e Savegames (`bani_core`)
 - **Compressão LZF & `IO::CompressedStream`**: descompressão e compressão idênticas ao formato de janelas de 32 KB do motor original + checksum `CRC32`.
-- **Pacotes `.pkg` e Mods `.pkm` (v1, v2 UTF-16LE + preview JPEG, v3 UTF-8 + sentinela `0xE1E1E1E1`)**: `VirtualFS` com camadas de prioridade e sobrescrita dinâmica de `Template\*.crs` por mods `.pkm` (validado em **12/12 mods reais**, incluindo pacotes massivos como *Colonial Charter* com 23.484 arquivos e *MegaMod* com 70.967 arquivos).
-- **Savegames Nativos `.sav` v2 (`0x80808080`)**:
+- **Pacotes `.pkg` e Mods `.pkm` (v1, v2 UTF-16LE + preview JPEG, v3 UTF-8 + sentinela `0xE1E1E1E1`)**: `VirtualFS` com camadas de prioridade, sobrescrita dinâmica de `Template\*.crs` e **descoberta 100% *data-driven* de edifícios inéditos de mods** (`TemplateLoader::discover_custom_buildings` — ex.: **28 construções customizadas** descobertas e renderizadas em 3D diretamente de `DSSmallVillage.pkm`, selecionáveis com a tecla `Y`).
+- **Savegames Nativos `.sav` v2 (`0x80808080`) — Leitura & Escrita Bidirecional**:
   - Leitura e escrita do contêiner v2 completo (Bloco 0 `MetaData` com nome da vila, miniatura `172×128` RGBA e `ModInfo[]`, + Bloco 1 `GameState`).
-  - **Decodificador do Bloco 1 original (`Application-x64.exe`)**: extrai tabela `ExternalFactory` (`5.586` refs), heightmap real `1025×1025` (`int16 / 512`), estação e grafo de entidades `MapComponent`, permitindo carregar vilas salvas pelo jogo original diretamente em 3D.
+  - **Decodificador & Serializador Bidirecional do Bloco 1 original (`0xAAAAAAAA`)**: lê e exporta (`F12`) tabela `ExternalFactory`, heightmap real (`2*grid+1`, `int16 / 512`), estação e grafo de entidades `MapComponent` (`0xF0DB0FC9`), permitindo importar vilas do *Banished* original e exportar vilas reconstruídas no mesmo formato binário.
 - **Carregadores de Assets `.crs`**:
   - `Graphics::GraphicsMesh`: **251/251 (100%)** das malhas 3D de `data0.pkg` decodificadas com UVs exatos (`v1.xy / 512` difuso, `v1.zw / 8192` AO), normais, `userData` de *billboards* e pesos/índices de 4 ossos para *skinning* (incluindo malhas mistas estático+skinned como `BoatMesh_resource.crs`).
   - `Video::ImageBuffer`: `RGBA8`, `BC1/DXT1`, `BC3/DXT5`, cadeias de mipmaps e **cubemaps** (`6 × 9` mips como `Terrain\RiverReflectTexture_resource.crs`).
@@ -79,7 +79,7 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
     │   ├── audio/             # AudioEngine (XAudio2 xWMA)
     │   ├── game/              # Terrain, Pathfinder (A*), VillageSimulation
     │   └── app/               # banished_game.cpp (jogo jogável) e banished_preview.cpp (galeria 3D)
-    └── tests/                 # 12 suítes de testes automatizados (test_milestone1..12.cpp)
+    └── tests/                 # 13 suítes de testes automatizados (test_milestone1..13.cpp)
 ```
 
 ---
@@ -110,7 +110,7 @@ cmake --build reconstructed/build
 
 ## Suítes de Testes Automatizados
 
-O projeto possui **12 suítes de verificação** (`bani_tests` até `bani_tests12`) mais *smoke tests* GPU *headless*:
+O projeto possui **13 suítes de verificação** (`bani_tests` até `bani_tests13`) mais *smoke tests* GPU *headless*:
 - **Milestone 1 (`bani_tests`)**: `.pkg`, LZF, `StringTable`, xWMA/música, `ImageBuffer`, 216 `.crs`.
 - **Milestone 2 (`bani_tests2`)**: `SpriteSheet`, `Font`, D3D11 2D + XAudio2.
 - **Milestone 3 (`bani_tests3`)**: **251/251 malhas 3D**, UV/AO, `OakTree` billboard, `RoofSnow`, Shadow Map PCF, `RiverReflectTexture` cubemap, partículas 3D.
@@ -123,6 +123,7 @@ O projeto possui **12 suítes de verificação** (`bani_tests` até `bani_tests1
 - **Milestone 10 (`bani_tests10`)**: 13 novas malhas 3D da Fase 5 (`Tunnel` + 8 ferramentas + 2 `Barrow`), texturas de Nômades e `CropDisease`, 22 matrizes de ossos animadas, escavação de túnel + rota A*, *Seed Merchant* com Auto-Compra, estoque local em casas, pragas e demolição por construtores.
 - **Milestone 11 (`bani_tests11`)**: Fase 6 — 36 Conquistas oficiais (`StringTable_achievement.crs`), 4 Tutoriais guiados, histórico anual `TownHall` (1–100 anos) + `YearlyFlow`, `ResourceLimits` editáveis, `Game\Help\*` e `AutoSave.sav`.
 - **Milestone 12 (`bani_tests12`)**: Fase 7 — mapas em escala real `512×512` com lagos e *splat* `512×512`, `math::Frustum` 6 planos, Multi-LOD, clima `°C/°F` (`0.1/0.4/0.6`), `SkyMesh`, chuva/neve 3D (`Environment\*`), `IronSmoke` e `DamageTexture`.
+- **Milestone 13 (`bani_tests13`)**: Fase 8 — descoberta *data-driven* de **28 construções customizadas** em `DSSmallVillage.pkm` (carregadas, posicionadas e renderizadas em 3D na GPU) + exportação/reimportação bidirecional do Bloco 1 `.sav` (`0xAAAAAAAA`).
 
 ---
 

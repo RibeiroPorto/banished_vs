@@ -155,6 +155,8 @@ const BuildingSpec DEFAULT_SPECS[static_cast<size_t>(BuildingType::Count)] = {
      "Models\\Bridges\\Tunnel\\TunnelBuild01Mesh_resource.crs",
      "Models\\Bridges\\Tunnel\\TunnelBuild02Mesh_resource.crs",
      1, 1, 0, 4, 0, 3.0f, 0, 0},
+    {BuildingType::CustomMod, "Mod Building", "",
+     "", "", "", 4, 4, 16, 8, 0, 10.0f, 0, 0},
 };
 
 const char* MALE_NAMES[] = {"Alden", "Bram", "Cedric", "Ewan", "Gareth", "Hugh", "Owen", "Rowan"};
@@ -212,7 +214,48 @@ int VillageSimulation::apply_templates(const io::VirtualFS& vfs) {
         citizen_aging_factor_ = ctd.aging_factor;
         ++loaded;
     }
+    loaded += asset::TemplateLoader::discover_custom_buildings(vfs, custom_buildings_);
     return loaded;
+}
+
+bool VillageSimulation::can_place_custom_building(uint16_t custom_idx, int tx, int ty, int rotation) const {
+    if (custom_idx >= custom_buildings_.size()) return false;
+    const auto& cb = custom_buildings_[custom_idx];
+    if (resources_.logs < cb.cost_logs || resources_.stone < cb.cost_stone || resources_.iron < cb.cost_iron) return false;
+    const int fw = (rotation % 2 == 0) ? cb.footprint_w : cb.footprint_h;
+    const int fh = (rotation % 2 == 0) ? cb.footprint_h : cb.footprint_w;
+    return terrain_.can_place_footprint(tx, ty, fw, fh);
+}
+
+uint32_t VillageSimulation::place_custom_building(uint16_t custom_idx, int tx, int ty, int rotation) {
+    if (!can_place_custom_building(custom_idx, tx, ty, rotation)) return 0;
+    const auto& cb = custom_buildings_[custom_idx];
+    resources_.logs -= cb.cost_logs;
+    resources_.stone -= cb.cost_stone;
+    resources_.iron -= cb.cost_iron;
+
+    const int fw = (rotation % 2 == 0) ? cb.footprint_w : cb.footprint_h;
+    const int fh = (rotation % 2 == 0) ? cb.footprint_h : cb.footprint_w;
+
+    Building b;
+    b.id = next_id_++;
+    b.type = BuildingType::CustomMod;
+    b.custom_template_idx = custom_idx;
+    b.tx = tx;
+    b.ty = ty;
+    b.rotation = rotation & 3;
+    b.width = fw;
+    b.height = fh;
+    b.build_progress = 0.0f;
+    b.complete = false;
+    buildings_.push_back(b);
+    for (int y = ty; y < ty + fh; ++y) {
+        for (int x = tx; x < tx + fw; ++x) {
+            terrain_.set_tile(x, y, TileState::Building);
+        }
+    }
+    push_event("Edificio de mod colocado: " + cb.display_name + ".");
+    return b.id;
 }
 
 float VillageSimulation::building_radius(BuildingType type) {
@@ -2641,6 +2684,53 @@ bool VillageSimulation::save_banished_sav(const std::filesystem::path& path,
     }
     serialize_state(sf.state_block);
     return io::BanishedSaveCodec::write_full(path, sf);
+}
+
+bool VillageSimulation::export_original_banished_sav(const std::filesystem::path& path,
+                                                     const std::vector<io::ModEntry>& enabled_mods) const {
+    io::BanishedSaveMeta meta;
+    meta.town_name = town_name_;
+    meta.game_version = 2;
+    meta.thumb_width = 172;
+    meta.thumb_height = 128;
+    for (const auto& m : enabled_mods) {
+        io::SaveModInfo mi;
+        mi.mod_name = m.name;
+        mi.pkm_path = m.filename;
+        mi.crc = m.crc;
+        mi.version = m.game_version;
+        mi.user_version = m.user_version;
+        meta.mods.push_back(std::move(mi));
+    }
+
+    io::OriginalSaveWorld ow;
+    ow.climate_ref = (climate_mode_ == 0) ? "Game\\Climate\\Mild.rsc:resource"
+                   : (climate_mode_ == 2) ? "Game\\Climate\\Harsh.rsc:resource"
+                                          : "Game\\Climate\\Fair.rsc:resource";
+    ow.start_ref = "Game\\StartCondition\\Medium.rsc:resource";
+    ow.terrain_ref = "Game\\Terrain\\Valleys.rsc:resource";
+    ow.seed = terrain_.seed();
+    ow.grid_size = terrain_.width();
+    ow.heightmap_dim = ow.grid_size * 2 + 1;
+    ow.month_index = month_index_;
+    ow.citizen_count = static_cast<int>(citizens_.size());
+    ow.heightmap.resize(static_cast<size_t>(ow.heightmap_dim) * static_cast<size_t>(ow.heightmap_dim), 0);
+    for (int vy = 0; vy < ow.heightmap_dim; ++vy) {
+        for (int vx = 0; vx < ow.heightmap_dim; ++vx) {
+            const float h = terrain_.height_at_world(static_cast<float>(vx) * 0.5f, static_cast<float>(vy) * 0.5f);
+            ow.heightmap[static_cast<size_t>(vy) * static_cast<size_t>(ow.heightmap_dim) + static_cast<size_t>(vx)] =
+                static_cast<int16_t>(std::clamp(h * 512.0f, -32000.0f, 32000.0f));
+        }
+    }
+    for (const auto& b : buildings_) {
+        std::string tname = spec(b.type).template_name;
+        if (b.type == BuildingType::CustomMod && b.custom_template_idx < custom_buildings_.size()) {
+            tname = custom_buildings_[b.custom_template_idx].template_name;
+        }
+        if (tname.empty()) continue;
+        ow.buildings.push_back({tname, b.tx, b.ty, building_width(b), building_height(b), (b.rotation & 3) * 90});
+    }
+    return io::BanishedSaveCodec::write_original_world(path, meta, ow);
 }
 
 bool VillageSimulation::load_banished_sav(const std::filesystem::path& path,

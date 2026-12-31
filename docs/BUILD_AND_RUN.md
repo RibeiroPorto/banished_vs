@@ -32,7 +32,7 @@ $cmake  = 'C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\Common
 | :--- | :--- |
 | `bani_game.exe` | Jogo RTS 3D reconstruído completo (Direct3D 11 + XAudio2 + Mods `.pkm` + Saves `.sav`) |
 | `bani_engine.exe` | Galeria/Visualizador 3D interativo de modelos individuais do Banished |
-| `bani_tests.exe` .. `bani_tests12.exe` | 12 suítes automatizadas cobrindo I/O, áudio completo, 251/251 malhas, GPU, StatusIcons, TiledDecals, 32 edifícios, TownHall/Conquistas/Tutoriais, mapas `512×512`/Frustum/Clima 3D, mods `.pkm` e `.sav` |
+| `bani_tests.exe` .. `bani_tests13.exe` | 13 suítes automatizadas cobrindo todas as 8 fases: I/O, áudio, 251/251 malhas, GPU, 32+ edifícios, mods `.pkm` *data-driven* e `.sav` Bloco 1 bidirecional |
 
 ---
 
@@ -70,8 +70,9 @@ $b = '.\reconstructed\build'
 & "$b\bani_tests10.exe"
 & "$b\bani_tests11.exe"
 & "$b\bani_tests12.exe"
+& "$b\bani_tests13.exe"
 & "$b\bani_engine.exe" --smoke-test
 & "$b\bani_game.exe"   --smoke-test
 ```
 
-Todas as 12 suítes imprimem `ALL MILESTONE X TESTS PASSED!` ao concluir com sucesso.
+Todas as 13 suítes imprimem `ALL MILESTONE X TESTS PASSED!` ao concluir com sucesso.

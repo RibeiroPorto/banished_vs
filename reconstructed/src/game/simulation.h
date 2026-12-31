@@ -50,7 +50,8 @@ enum class BuildingType : uint8_t {
     WoodBridge = 29,
     StorageCart = 30,
     Tunnel = 31,
-    Count = 32,
+    CustomMod = 32,
+    Count = 33,
 };
 
 enum class HarvestFilter : uint8_t {
@@ -215,6 +216,7 @@ struct Building {
     int width = 0;  // Non-zero for drag-resized CropField/Orchard/Pasture/Cemetery/StorageYard
     int height = 0;
     uint8_t variant = 0;
+    uint16_t custom_template_idx = 0; // Index into VillageSimulation::custom_buildings() when type == CustomMod
     float build_progress = 0.0f;
     bool complete = false;
     float production_timer = 0.0f;
@@ -493,6 +495,15 @@ public:
     int burning_building_count() const;
     void trigger_tornado();
 
+    // Data-driven custom .pkm mod buildings (Phase 8)
+    const std::vector<asset::CustomBuildingTemplate>& custom_buildings() const { return custom_buildings_; }
+    bool can_place_custom_building(uint16_t custom_idx, int tx, int ty, int rotation) const;
+    uint32_t place_custom_building(uint16_t custom_idx, int tx, int ty, int rotation);
+
+    // Bidirectional Original Banished Block 1 (0xAAAAAAAA) .sav export (Phase 8)
+    bool export_original_banished_sav(const std::filesystem::path& path,
+                                      const std::vector<io::ModEntry>& enabled_mods = {}) const;
+
     // Legacy raw save & Banished-native v2 .sav container save/load
     bool save_to_file(const std::filesystem::path& path) const;
     bool load_from_file(const std::filesystem::path& path);
@@ -525,6 +536,7 @@ private:
     void assign_task(Citizen& c);
 
     std::array<BuildingSpec, static_cast<size_t>(BuildingType::Count)> specs_;
+    std::vector<asset::CustomBuildingTemplate> custom_buildings_;
     float citizen_aging_factor_ = 2.0f;
 
     std::string town_name_ = "BanishedTown";

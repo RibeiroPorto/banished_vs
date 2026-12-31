@@ -303,6 +303,8 @@ struct GameUIState {
     bool shadows_enabled = true;
     int autosave_interval_min = 5; // 0=Off, 5, 10, 15
     float autosave_timer = 0.0f;
+    uint16_t selected_custom_idx = 0;
+    bool request_reload_custom_models = false;
     std::vector<std::string> help_topics;
     bani::game::HarvestFilter harvest_filter = bani::game::HarvestFilter::All;
     uint32_t inspected_building_id = 0;
@@ -618,6 +620,7 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
             }
             st.sim->set_unlimited_mines(has_unlim);
             const int applied = st.sim->apply_templates(*st.vfs);
+            st.request_reload_custom_models = true;
             if (st.audio && st.sfx_place) st.audio->play_sound(*st.sfx_place, false, 0.65f);
             set_banner(st, "Mods aplicados ao VirtualFS! (" + std::to_string(st.enabled_mods ? st.enabled_mods->size() : 0) +
                            " ativos, " + std::to_string(applied) + " templates recarregados)");
@@ -1037,6 +1040,13 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         } else if (st->audio && st->sfx_error) {
                             st->audio->play_sound(*st->sfx_error, false, 0.6f);
                         }
+                    } else if (st->build_mode && st->selected_build == bani::game::BuildingType::CustomMod) {
+                        if (st->sim->place_custom_building(st->selected_custom_idx, st->hover_hit.tx, st->hover_hit.ty, st->build_rot) != 0) {
+                            if (st->audio && st->sfx_place) st->audio->play_ui(*st->sfx_place, 0.8f);
+                            set_banner(*st, "Edificio customizado de Mod (.pkm) colocado!");
+                        } else if (st->audio && st->sfx_error) {
+                            st->audio->play_ui(*st->sfx_error, 0.7f);
+                        }
                     } else if (st->build_mode) {
                         const auto& sp = st->sim->spec(st->selected_build);
                         const int fw = (st->build_rot % 2 == 0) ? sp.footprint_w : sp.footprint_h;
@@ -1184,6 +1194,25 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == 'O') { st->show_options = !st->show_options; return 0; }
             if (wp == 'V') { st->show_achievements = !st->show_achievements; return 0; }
             if (wp == VK_F1) { st->show_help = !st->show_help; return 0; }
+            if (wp == 'Y' && st->sim && !st->sim->custom_buildings().empty()) {
+                st->build_mode = true;
+                st->harvest_mode = false;
+                st->demolish_mode = false;
+                st->selected_build = bani::game::BuildingType::CustomMod;
+                st->selected_custom_idx = static_cast<uint16_t>((st->selected_custom_idx + 1) % st->sim->custom_buildings().size());
+                set_banner(*st, "Mod Building (" + std::to_string(st->selected_custom_idx + 1) + "/" +
+                                std::to_string(st->sim->custom_buildings().size()) + "): " +
+                                st->sim->custom_buildings()[st->selected_custom_idx].display_name);
+                return 0;
+            }
+            if (wp == VK_F12 && st->sim) {
+                const std::vector<bani::io::ModEntry> empty_mods;
+                const std::filesystem::path orig_sav = R"(D:\projects\bani\04_dumps\exported_original_block1.sav)";
+                if (st->sim->export_original_banished_sav(orig_sav, st->enabled_mods ? *st->enabled_mods : empty_mods)) {
+                    set_banner(*st, "Exportado .sav Bloco 1 (0xAAAAAAAA) em exported_original_block1.sav!");
+                }
+                return 0;
+            }
             // Camera Bookmarks (Ctrl+1..5 save, Shift+1..5 recall) matching StringTable_gameKeys Camera0..4
             if (wp >= '1' && wp <= '5') {
                 const int slot = static_cast<int>(wp - '1');
@@ -1654,6 +1683,17 @@ int main(int argc, char** argv) {
     load_render_model(vfs, renderer, "Models\\Citizen\\BarrowEmptyMesh_resource.crs", m_barrow_empty);
     load_render_model(vfs, renderer, "Models\\Citizen\\BarrowFullMesh_resource.crs", m_barrow_full);
     load_render_model(vfs, renderer, "Models\\Sky\\SkyMesh_resource.crs", m_sky);
+
+    // Phase 8: Data-driven 3D models for custom buildings discovered from enabled .pkm mods!
+    std::vector<RenderModel> custom_mod_models;
+    auto reload_custom_mod_models = [&]() {
+        custom_mod_models.clear();
+        custom_mod_models.resize(sim.custom_buildings().size());
+        for (size_t i = 0; i < sim.custom_buildings().size(); ++i) {
+            load_render_model(vfs, renderer, sim.custom_buildings()[i].mesh_crs_path, custom_mod_models[i]);
+        }
+    };
+    reload_custom_mod_models();
     int32_t hand_bone_m = m_male.raw_mesh.find_node_index("rhand");
     if (hand_bone_m < 0) hand_bone_m = m_male.raw_mesh.find_node_index("hand");
     int32_t hand_bone_f = m_female.raw_mesh.find_node_index("rhand");
@@ -1963,6 +2003,10 @@ int main(int argc, char** argv) {
             renderer.draw_mesh(m_sky.mesh, sky_world, m_sky.diffuse, nullptr, {sky.r + 0.35f, sky.g + 0.35f, sky.b + 0.35f, 1.0f});
         }
 
+        if (st.request_reload_custom_models) {
+            reload_custom_mod_models();
+            st.request_reload_custom_models = false;
+        }
         if (st.request_rebuild_terrain) {
             sim.terrain().build_terrain_mesh(t_verts, t_idx);
             sim.terrain().build_water_mesh(w_verts, w_idx);
@@ -2235,6 +2279,8 @@ int main(int argc, char** argv) {
             } else if (b.type == bani::game::BuildingType::StoneHouse && b.complete) {
                 const size_t vi = static_cast<size_t>(b.variant % 3);
                 if (stone_house_variants[vi].loaded) rm_ptr = &stone_house_variants[vi];
+            } else if (b.type == bani::game::BuildingType::CustomMod && b.custom_template_idx < custom_mod_models.size()) {
+                if (custom_mod_models[b.custom_template_idx].loaded) rm_ptr = &custom_mod_models[b.custom_template_idx];
             }
             const RenderModel& rm = *rm_ptr;
             if (!rm.loaded) continue;

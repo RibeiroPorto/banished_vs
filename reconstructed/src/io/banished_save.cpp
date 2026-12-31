@@ -343,6 +343,143 @@ bool BanishedSaveCodec::parse_original_gamestate(const std::vector<uint8_t>& b1,
     return out.heightmap_dim > 0 || !out.buildings.empty();
 }
 
+bool BanishedSaveCodec::serialize_original_gamestate(const OriginalSaveWorld& world,
+                                                     std::vector<uint8_t>& out_b1) {
+    out_b1.clear();
+    auto push_u32 = [](std::vector<uint8_t>& dst, uint32_t v) {
+        const size_t o = dst.size();
+        dst.resize(o + 4);
+        std::memcpy(dst.data() + o, &v, 4);
+    };
+    auto push_i16 = [](std::vector<uint8_t>& dst, int16_t v) {
+        const size_t o = dst.size();
+        dst.resize(o + 2);
+        std::memcpy(dst.data() + o, &v, 2);
+    };
+    auto push_str = [&](std::vector<uint8_t>& dst, const std::string& s) {
+        const uint32_t len_with_nul = static_cast<uint32_t>(s.size() + 1);
+        push_u32(dst, 0x80000000u | len_with_nul);
+        dst.insert(dst.end(), s.begin(), s.end());
+        dst.push_back(0);
+    };
+    auto push_chunk = [&](std::vector<uint8_t>& dst, uint32_t ver, const std::vector<uint8_t>& body) {
+        push_u32(dst, CRS_CHUNK_MAGIC);
+        push_u32(dst, static_cast<uint32_t>(body.size()));
+        push_u32(dst, ver);
+        dst.insert(dst.end(), body.begin(), body.end());
+    };
+
+    // 1. Build ExternalFactory string reference table (Sub-chunk 0)
+    std::unordered_map<std::string, uint32_t> ref_map;
+    std::vector<std::pair<uint32_t, std::string>> ref_list;
+    auto intern_ref = [&](const std::string& s) -> uint32_t {
+        if (auto it = ref_map.find(s); it != ref_map.end()) return it->second;
+        const uint32_t id = static_cast<uint32_t>(ref_list.size() + 1);
+        ref_map[s] = id;
+        ref_list.emplace_back(id, s);
+        return id;
+    };
+
+    const uint32_t r_climate = intern_ref(world.climate_ref.empty() ? "Game\\Climate\\Fair.rsc:resource" : world.climate_ref);
+    const uint32_t r_start   = intern_ref(world.start_ref.empty() ? "Game\\StartCondition\\Medium.rsc:resource" : world.start_ref);
+    const uint32_t r_terrain = intern_ref(world.terrain_ref.empty() ? "Game\\Terrain\\Valleys.rsc:resource" : world.terrain_ref);
+    const uint32_t r_citizen = intern_ref("Template\\Citizen.rsc:resource");
+    for (const auto& b : world.buildings) {
+        intern_ref("Template\\" + b.template_name + ".rsc:resource");
+    }
+
+    std::vector<uint8_t> ref_body;
+    push_u32(ref_body, static_cast<uint32_t>(ref_list.size()));
+    for (const auto& kv : ref_list) {
+        push_u32(ref_body, kv.first);
+        push_str(ref_body, kv.second);
+    }
+
+    // 2. Build Chunk 1 (object count + 0xBBBBBBBB sentinel)
+    std::vector<uint8_t> obj_hdr;
+    push_u32(obj_hdr, static_cast<uint32_t>(world.buildings.size() + static_cast<size_t>(std::max(0, world.citizen_count))));
+    push_u32(obj_hdr, 0xBBBBBBBBu);
+
+    // 3. Build 14 Top-Level Chunks (Chunk[4]=Entities, Chunk[5]=Heightmap, Chunk[12]=Environment)
+    std::vector<uint8_t> ch4; // Entities
+    const uint32_t map_type_hash = 0xF0DB0FC9u;
+    for (const auto& b : world.buildings) {
+        const uint32_t trid = intern_ref("Template\\" + b.template_name + ".rsc:resource");
+        std::vector<uint8_t> ent;
+        push_u32(ent, trid);
+        push_u32(ent, 0u);
+        ent.push_back(0x01u); // active flag at +20 from chunk start (+8 in body)
+        for (int k = 0; k < 8; ++k) ent.push_back(0); // pad to +29
+        push_u32(ent, map_type_hash);                 // at +29
+        // sub0 at +33: 0xAAAAAAAA, 25, 0, 25 bytes
+        std::vector<uint8_t> sub0(25, 0);
+        push_chunk(ent, 0u, sub0);
+        // sub1 at +70: 0xAAAAAAAA, 16, 0, tx/ty/fw/fh/ang
+        std::vector<uint8_t> sub1;
+        push_i16(sub1, static_cast<int16_t>(b.tx));
+        push_i16(sub1, static_cast<int16_t>(b.ty));
+        push_i16(sub1, static_cast<int16_t>(std::max(1, b.fw)));
+        push_i16(sub1, static_cast<int16_t>(std::max(1, b.fh)));
+        push_i16(sub1, static_cast<int16_t>(b.angle_deg));
+        for (int k = 0; k < 6; ++k) sub1.push_back(0);
+        push_chunk(ent, 0u, sub1);
+        push_chunk(ch4, 0u, ent);
+    }
+    for (int ci = 0; ci < world.citizen_count; ++ci) {
+        std::vector<uint8_t> cent;
+        push_u32(cent, r_citizen);
+        push_u32(cent, 0u);
+        cent.push_back(0x01u);
+        for (int k = 0; k < 12; ++k) cent.push_back(0);
+        std::vector<uint8_t> sub0(25, 0);
+        push_chunk(cent, 0u, sub0);
+        for (int k = 0; k < 32; ++k) cent.push_back(0);
+        push_chunk(ch4, 0u, cent);
+    }
+    if (ch4.size() < 160) ch4.resize(160, 0);
+
+    std::vector<uint8_t> ch5; // Heightmap
+    const uint32_t gsz = static_cast<uint32_t>(world.grid_size > 0 ? world.grid_size : 96);
+    const uint32_t vdim = gsz * 2u + 1u;
+    const uint32_t vcnt = vdim * vdim;
+    push_u32(ch5, 0u);    // +0
+    push_u32(ch5, gsz);   // +4 grid_w
+    push_u32(ch5, gsz);   // +8 grid_h
+    push_u32(ch5, 0u);    // +12
+    push_u32(ch5, vdim);  // +16
+    push_u32(ch5, vdim);  // +20
+    push_u32(ch5, vcnt);  // +24
+    const size_t hm_off = ch5.size();
+    ch5.resize(hm_off + static_cast<size_t>(vcnt) * 2u, 0);
+    if (world.heightmap.size() == vcnt) {
+        std::memcpy(ch5.data() + hm_off, world.heightmap.data(), static_cast<size_t>(vcnt) * 2u);
+    }
+
+    std::vector<uint8_t> ch12(24, 0); // Environment / Season
+    const uint32_t m_idx = static_cast<uint32_t>(std::clamp(world.month_index, 0, 11));
+    std::memcpy(ch12.data() + 12, &m_idx, 4);
+
+    // 4. Assemble inner body of outer 0xAAAAAAAA chunk
+    std::vector<uint8_t> outer_body;
+    push_chunk(outer_body, 0u, ref_body);
+    push_chunk(outer_body, 0u, obj_hdr);
+    push_u32(outer_body, r_climate);
+    push_u32(outer_body, r_start);
+    push_u32(outer_body, r_terrain);
+    push_u32(outer_body, world.seed);
+
+    std::vector<uint8_t> empty_ch(16, 0);
+    for (int ci = 0; ci < 14; ++ci) {
+        if (ci == 4) push_chunk(outer_body, 0u, ch4);
+        else if (ci == 5) push_chunk(outer_body, 0u, ch5);
+        else if (ci == 12) push_chunk(outer_body, 0u, ch12);
+        else push_chunk(outer_body, 0u, empty_ch);
+    }
+
+    push_chunk(out_b1, 0u, outer_body);
+    return !out_b1.empty();
+}
+
 bool BanishedSaveCodec::read_original_world(const std::filesystem::path& sav_path,
                                             BanishedSaveMeta& out_meta,
                                             OriginalSaveWorld& out_world) {
@@ -351,6 +488,15 @@ bool BanishedSaveCodec::read_original_world(const std::filesystem::path& sav_pat
     if (!parse_original_gamestate(sf.state_block, out_world)) return false;
     out_meta = std::move(sf.meta);
     return true;
+}
+
+bool BanishedSaveCodec::write_original_world(const std::filesystem::path& sav_path,
+                                             const BanishedSaveMeta& meta,
+                                             const OriginalSaveWorld& world) {
+    BanishedSaveFile sf;
+    sf.meta = meta;
+    if (!serialize_original_gamestate(world, sf.state_block)) return false;
+    return write_full(sav_path, sf);
 }
 
 } // namespace bani::io

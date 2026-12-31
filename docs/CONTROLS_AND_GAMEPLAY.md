@@ -42,6 +42,8 @@ Os controles abaixo replicam os mapeamentos oficiais de `Dialog\StringTable_game
 | **`F1`** | Abrir / Fechar **Enciclopédia & Ajuda** (`Game\Help\*`) |
 | **`N`** | Abrir / Fechar **Diálogo de Novo Jogo** (Seed, *Valleys*/*Mountains*, Tamanho `96/256/384/512`, Clima, Dificuldade) |
 | **`F10` / `F11`** (ou `F5` / `F9`) | Salvar / Carregar rapidamente em `.sav` v2 |
+| **`F12`** | Exportar vila em formato **Bloco 1 Original (`0xAAAAAAAA`)** (`exported_original_block1.sav`) |
+| **`Y`** | Ciclar e construir **Edifícios Customizados de Mods `.pkm`** descobertos automaticamente |
 | **`M`** | Alternar música de fundo |
 | **`Esc`** | Cancelar ferramenta, fechar janelas ou abrir **Menu Principal (Novo Jogo, Mods `.pkm`, Saves `.sav` e Desastres)** |
 

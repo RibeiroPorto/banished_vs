@@ -33,6 +33,20 @@ struct CitizenTemplateData {
     bool loaded = false;
 };
 
+struct CustomBuildingTemplate {
+    std::string template_name;
+    std::string display_name;
+    std::string mesh_crs_path;
+    int footprint_w = 4;
+    int footprint_h = 4;
+    int cost_logs = 16;
+    int cost_stone = 8;
+    int cost_iron = 0;
+    float work_required = 10.0f;
+    int housing_capacity = 0;
+    int max_workers = 0;
+};
+
 // Dynamically reads real game parameters from Banished Template\*.crs assets (respecting .pkm mod overrides!).
 class TemplateLoader {
 public:
@@ -43,6 +57,11 @@ public:
 
     // Loads Template\Citizen_citizen.crs from VirtualFS (reflects mods like oneyearisoneyear.pkm).
     static bool load_citizen_template(const io::VirtualFS& vfs, CitizenTemplateData& out);
+
+    // Data-driven discovery of custom buildings added by enabled .pkm mods (e.g. DSSmallVillage, ColonialCharter, MegaMod).
+    static int discover_custom_buildings(const io::VirtualFS& vfs,
+                                         std::vector<CustomBuildingTemplate>& out,
+                                         size_t max_count = 48);
 };
 
 } // namespace bani::asset

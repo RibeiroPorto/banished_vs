@@ -72,10 +72,18 @@ public:
     // Decodes an original Banished Application-x64.exe Block 1 GameState (0xAAAAAAAA outer chunk).
     static bool parse_original_gamestate(const std::vector<uint8_t>& state_block, OriginalSaveWorld& out_world);
 
+    // Serializes an OriginalSaveWorld back into an authentic Banished Application-x64.exe Block 1 GameState (0xAAAAAAAA).
+    static bool serialize_original_gamestate(const OriginalSaveWorld& world, std::vector<uint8_t>& out_state_block);
+
     // Convenience helper: reads .sav metadata + decodes original Banished Block 1 GameState.
     static bool read_original_world(const std::filesystem::path& sav_path,
                                     BanishedSaveMeta& out_meta,
                                     OriginalSaveWorld& out_world);
+
+    // Writes a full Banished v2 .sav with authentic Block 0 MetaData + Block 1 0xAAAAAAAA GameState.
+    static bool write_original_world(const std::filesystem::path& sav_path,
+                                     const BanishedSaveMeta& meta,
+                                     const OriginalSaveWorld& world);
 };
 
 } // namespace bani::io
