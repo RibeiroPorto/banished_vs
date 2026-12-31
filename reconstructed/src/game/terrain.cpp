@@ -213,14 +213,26 @@ bool Terrain::is_walkable(int tx, int ty) const {
            s == TileState::Tunnel;
 }
 
-bool Terrain::can_place_footprint(int tx, int ty, int fw, int fh) const {
+bool Terrain::can_place_footprint(int tx, int ty, int fw, int fh,
+                                  bool allow_water, bool allow_steep) const {
+    bool has_water = false;
+    bool has_land = false;
     for (int y = ty; y < ty + fh; ++y) {
         for (int x = tx; x < tx + fw; ++x) {
             if (!in_bounds(x, y)) return false;
             const TileState s = tile(x, y);
-            if (s != TileState::Free) return false;
+            if (is_clearable(s)) {
+                has_land = true;
+            } else if (allow_water && s == TileState::Water) {
+                has_water = true;
+            } else if (allow_steep && s == TileState::Steep) {
+                has_land = true;
+            } else {
+                return false;
+            }
         }
     }
+    if (allow_water) return has_water && has_land;
     return true;
 }
 

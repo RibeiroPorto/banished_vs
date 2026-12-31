@@ -287,7 +287,8 @@ struct GameUIState {
     bool music_on = true;
     std::string current_music_track;
 
-    // Interactive Banished in-game dialogs (F2 Professions + K Trade + Esc Menu + New Game + Inspector + Minimap + Event Log + Path Overlay)
+    // Interactive Banished in-game dialogs (MainMenu + F2 Professions + K Trade + Esc Menu + New Game + Inspector + Minimap + Event Log + Path Overlay)
+    bool on_title_screen = true;
     bool show_professions = false;
     bool show_trade = false;
     bool show_menu = false;
@@ -303,6 +304,9 @@ struct GameUIState {
     bool show_help = false;
     bool use_fahrenheit = false;
     bool shadows_enabled = true;
+    bool edge_scroll = false;
+    bool request_reload_loc = false;
+    bool request_quit = false;
     int autosave_interval_min = 5; // 0=Off, 5, 10, 15
     float autosave_timer = 0.0f;
     uint16_t selected_custom_idx = 0;
@@ -495,16 +499,41 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
             st.request_rebuild_terrain = true;
             st.show_new_game = false;
             st.show_menu = false;
+            st.on_title_screen = false;
             set_banner(st, "Nova vila criada! Seed=" + std::to_string(st.new_game_cfg.seed));
             return true;
         }
         return true;
     }
 
-    // 0b. Clickable Top-Right Minimap (x=1122..1266, y=82..226)
-    if (st.show_minimap && !st.show_menu && st.sim && mx >= 1122 && mx <= 1266 && my >= 82 && my <= 226) {
-        const float u = static_cast<float>(mx - 1122) / 144.0f;
-        const float v = 1.0f - static_cast<float>(my - 82) / 144.0f;
+    // 0a2. Authentic Banished Startup Main Menu (Dialog\MainMenu vertical buttons!)
+    if (st.on_title_screen && !st.show_menu && !st.show_new_game && !st.show_options && !st.show_achievements) {
+        if (mx >= 516 && mx <= 764 && my >= 268 && my <= 590) {
+            const int idx = (my - 268) / 46;
+            const int rel = (my - 268) % 46;
+            if (idx >= 0 && idx < 7 && rel <= 38) {
+                if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.60f);
+                if (idx == 0) st.show_new_game = true;
+                else if (idx == 1) st.on_title_screen = false;
+                else if (idx == 2) { st.show_menu = true; st.request_rescan_saves = true; }
+                else if (idx == 3) { if (st.sim) st.sim->start_tutorial(0); st.on_title_screen = false; }
+                else if (idx == 4) st.show_achievements = true;
+                else if (idx == 5) st.show_menu = true;
+                else if (idx == 6) st.show_options = true;
+                return true;
+            }
+        }
+        if (mx >= 516 && mx <= 764 && my >= 596 && my <= 634) {
+            st.request_quit = true;
+            return true;
+        }
+        return true;
+    }
+
+    // 0b. Clickable Top-Right Minimap (x=1118..1262, y=40..184 matching 9-slice Map window)
+    if (st.show_minimap && !st.show_menu && !st.on_title_screen && st.sim && mx >= 1118 && mx <= 1262 && my >= 40 && my <= 184) {
+        const float u = static_cast<float>(mx - 1118) / 144.0f;
+        const float v = 1.0f - static_cast<float>(my - 40) / 144.0f;
         st.cam_x = std::clamp(u * static_cast<float>(st.sim->terrain().width()), 6.0f, static_cast<float>(st.sim->terrain().width() - 6));
         st.cam_y = std::clamp(v * static_cast<float>(st.sim->terrain().height()), 6.0f, static_cast<float>(st.sim->terrain().height() - 6));
         return true;
@@ -604,13 +633,22 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
         if (st.mod_mgr && mx >= 152 && mx <= 620 && my >= 160 && my <= 520) {
             const int row = (my - 160) / 30;
             if (row >= 0 && static_cast<size_t>(row) < st.mod_mgr->mods().size()) {
-                const auto& m = st.mod_mgr->mods()[static_cast<size_t>(row)];
-                st.mod_mgr->set_enabled(m.filename, !m.enabled);
+                if (mx >= 554 && mx <= 584) {
+                    st.mod_mgr->move_up(static_cast<size_t>(row));
+                } else if (mx >= 588 && mx <= 618) {
+                    st.mod_mgr->move_down(static_cast<size_t>(row));
+                } else {
+                    const auto& m = st.mod_mgr->mods()[static_cast<size_t>(row)];
+                    st.mod_mgr->set_enabled(m.filename, !m.enabled);
+                }
+                st.mod_mgr->detect_conflicts();
                 if (st.audio && st.sfx_click) st.audio->play_sound(*st.sfx_click, false, 0.55f);
                 return true;
             }
         }
         if (mx >= 152 && mx <= 340 && my >= 552 && my <= 594 && st.vfs && st.mod_mgr && st.sim) {
+            st.mod_mgr->detect_conflicts();
+            st.mod_mgr->save_config(st.windata_path / "mods.cfg");
             st.vfs->mount_windata_base(st.windata_path);
             st.mod_mgr->mount_enabled(*st.vfs);
             if (st.enabled_mods) *st.enabled_mods = st.mod_mgr->enabled_mods();
@@ -625,6 +663,7 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
             st.sim->set_unlimited_mines(has_unlim);
             const int applied = st.sim->apply_templates(*st.vfs);
             st.request_reload_custom_models = true;
+            st.request_reload_loc = true;
             if (st.audio && st.sfx_place) st.audio->play_sound(*st.sfx_place, false, 0.65f);
             set_banner(st, "Mods aplicados ao VirtualFS! (" + std::to_string(st.enabled_mods ? st.enabled_mods->size() : 0) +
                            " ativos, " + std::to_string(applied) + " templates recarregados)");
@@ -1321,6 +1360,7 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int main(int argc, char** argv) {
     std::filesystem::path windata = R"(D:\projects\bani\Banished\Win64\WinData)";
     bool smoke_test = false;
+    bool start_in_game = false;
     std::vector<std::string> requested_mods;
     std::filesystem::path inspect_sav;
 
@@ -1328,6 +1368,8 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         if (a == "--smoke-test") {
             smoke_test = true;
+        } else if (a == "--play") {
+            start_in_game = true;
         } else if (a == "--mod" && i + 1 < argc) {
             requested_mods.push_back(argv[++i]);
         } else if (a == "--inspect-save" && i + 1 < argc) {
@@ -1369,12 +1411,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Scan and mount any user-requested Banished .pkm mods (mirrors IO::Modification!)
+    // Scan and mount any saved/requested Banished .pkm mods (mirrors IO::Modification!)
     bani::io::ModManager mod_mgr;
     mod_mgr.scan_directory(windata);
+    mod_mgr.load_config(windata / "mods.cfg");
     for (const auto& mname : requested_mods) {
         mod_mgr.set_enabled(mname, true);
     }
+    mod_mgr.detect_conflicts();
     mod_mgr.mount_enabled(vfs);
     auto enabled_mods = mod_mgr.enabled_mods();
 
@@ -1792,6 +1836,7 @@ int main(int argc, char** argv) {
         fov, static_cast<float>(renderer.width()) / static_cast<float>(renderer.height()), 0.2f, 260.0f);
 
     GameUIState st;
+    st.on_title_screen = !(smoke_test || start_in_game);
     st.sim = &sim;
     st.audio = &audio;
     st.vfs = &vfs;
@@ -2095,6 +2140,10 @@ int main(int argc, char** argv) {
             renderer.draw_mesh(m_sky.mesh, sky_world, m_sky.diffuse, nullptr, {sky.r + 0.35f, sky.g + 0.35f, sky.b + 0.35f, 1.0f});
         }
 
+        if (st.request_reload_loc) {
+            loc.load_all(vfs);
+            st.request_reload_loc = false;
+        }
         if (st.request_reload_custom_models) {
             reload_custom_mod_models();
             st.request_reload_custom_models = false;
@@ -2148,17 +2197,45 @@ int main(int argc, char** argv) {
         }
         if (st.build_mode && st.hover_hit.hit) {
             const auto& sp = sim.spec(st.selected_build);
-            const int fw = (st.build_rot % 2 == 0) ? sp.footprint_w : sp.footprint_h;
-            const int fh = (st.build_rot % 2 == 0) ? sp.footprint_h : sp.footprint_w;
+            const int fw = std::max(1, (st.build_rot % 2 == 0) ? sp.footprint_w : sp.footprint_h);
+            const int fh = std::max(1, (st.build_rot % 2 == 0) ? sp.footprint_h : sp.footprint_w);
             const int bx = st.hover_hit.tx - fw / 2;
             const int by = st.hover_hit.ty - fh / 2;
-            const bool valid = (st.selected_build == bani::game::BuildingType::DirtRoad ||
-                                st.selected_build == bani::game::BuildingType::StoneRoad ||
-                                st.selected_build == bani::game::BuildingType::WoodBridge)
+            const bool allow_water = (st.selected_build == bani::game::BuildingType::FishermansDock ||
+                                      st.selected_build == bani::game::BuildingType::TradingPost ||
+                                      st.selected_build == bani::game::BuildingType::WoodBridge);
+            const bool allow_steep = (st.selected_build == bani::game::BuildingType::IronMine ||
+                                      st.selected_build == bani::game::BuildingType::Tunnel);
+            const bool all_valid = (st.selected_build == bani::game::BuildingType::DirtRoad ||
+                                    st.selected_build == bani::game::BuildingType::StoneRoad ||
+                                    st.selected_build == bani::game::BuildingType::WoodBridge)
                 ? true : sim.can_place_building(st.selected_build, bx, by, st.build_rot);
-            const bani::video::Color4 scol = valid ? bani::video::Color4{0.40f, 0.98f, 0.45f, 0.68f}
-                                                   : bani::video::Color4{1.0f, 0.30f, 0.25f, 0.72f};
-            append_terrain_decal_grid(dec_sel_v, sim.terrain(), bx, by, std::max(1, fw), std::max(1, fh), 0.08f, 1.0f, scol);
+            // Authentic Banished per-tile preview: Green=free, Amber=clearable trees/rocks, Red=blocked!
+            for (int dy = 0; dy < fh; ++dy) {
+                for (int dx = 0; dx < fw; ++dx) {
+                    const int tx = bx + dx;
+                    const int ty = by + dy;
+                    const auto ts = sim.terrain().tile(tx, ty);
+                    bani::video::Color4 tcol{0.38f, 0.96f, 0.44f, 0.65f};
+                    if (!sim.terrain().in_bounds(tx, ty)) {
+                        tcol = {1.0f, 0.28f, 0.24f, 0.76f};
+                    } else if (ts == bani::game::TileState::Tree || ts == bani::game::TileState::Stone || ts == bani::game::TileState::Iron) {
+                        tcol = all_valid ? bani::video::Color4{0.98f, 0.80f, 0.22f, 0.72f}
+                                         : bani::video::Color4{1.0f, 0.42f, 0.20f, 0.72f};
+                    } else if (ts == bani::game::TileState::Water) {
+                        tcol = (allow_water && all_valid) ? bani::video::Color4{0.35f, 0.88f, 0.98f, 0.70f}
+                                                          : bani::video::Color4{1.0f, 0.28f, 0.24f, 0.76f};
+                    } else if (ts == bani::game::TileState::Steep) {
+                        tcol = (allow_steep && all_valid) ? bani::video::Color4{0.40f, 0.94f, 0.48f, 0.68f}
+                                                          : bani::video::Color4{1.0f, 0.28f, 0.24f, 0.76f};
+                    } else if (ts != bani::game::TileState::Free) {
+                        tcol = {1.0f, 0.28f, 0.24f, 0.76f};
+                    } else if (!all_valid) {
+                        tcol = {1.0f, 0.34f, 0.28f, 0.70f};
+                    }
+                    append_terrain_decal_grid(dec_sel_v, sim.terrain(), tx, ty, 1, 1, 0.08f, 1.0f, tcol);
+                }
+            }
         }
         if (st.lmb_area_drag && st.hover_hit.hit) {
             const int x0 = std::min(st.drag_start_tx, st.hover_hit.tx);
@@ -2825,9 +2902,9 @@ int main(int argc, char** argv) {
             st.pending_resize_w = 0;
             st.pending_resize_h = 0;
         }
-        // Top-Left Authentic Compact Banished StatusBar (Dialog\StatusBar 9-slice, NO full-width black top bar!)
+        // Top-Left Authentic Compact Banished StatusBar (hidden while on Main Menu title screen!)
         const auto& res = sim.resources();
-        {
+        if (!st.on_title_screen) {
             const float sb_x = 10.0f, sb_y = 10.0f, sb_w = 356.0f, sb_h = 114.0f;
             chrome.draw_panel(renderer, sb_x, sb_y, sb_w, sb_h, bani::video::PanelStyle::Dialog);
 
@@ -2922,7 +2999,8 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Bottom Authentic Compact Floating 9-Slice Banished Toolbar Dock (NO full-width black bottom bar!)
+        // Bottom Authentic Compact Floating 9-Slice Banished Toolbar Dock (hidden on Main Menu!)
+        if (!st.on_title_screen) {
         if (!st.toolbar.empty()) {
             const float dk_x = st.toolbar.front().x - 10.0f;
             const float dk_y = st.toolbar.front().y - 8.0f;
@@ -3030,7 +3108,8 @@ int main(int argc, char** argv) {
         }
 
         // Authentic Top-Right 9-Slice MiniMap Window (G)
-        if (st.show_minimap && !st.show_menu && tex_minimap.valid()) {
+        } // end !st.on_title_screen toolbar/tooltip block
+        if (st.show_minimap && !st.show_menu && !st.on_title_screen && tex_minimap.valid()) {
             chrome.draw_window(renderer, font_sm, tex_font_sm, 1110.0f, 10.0f, 160.0f, 182.0f,
                                loc.get("gameDialogs", "Map", "Map"), true, true,
                                static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
@@ -3068,7 +3147,11 @@ int main(int argc, char** argv) {
                     : (ib->infested ? "Status: INFESTADO (PRAGA!)"
                     : (ib->complete
                         ? (ib->work_paused ? "Status: PAUSADO" : (ib->high_priority ? "Status: Ativo [PRIORIDADE]" : "Status: Ativo"))
-                        : ("Em obra: " + std::to_string(static_cast<int>(100.0f * ib->build_progress / std::max(0.1f, isp.work_required))) + "%")));
+                        : (ib->needs_resources()
+                            ? ("Entregando: L " + std::to_string(ib->delivered_logs) + "/" + std::to_string(ib->cost_logs) +
+                               " S " + std::to_string(ib->delivered_stone) + "/" + std::to_string(ib->cost_stone) +
+                               " I " + std::to_string(ib->delivered_iron) + "/" + std::to_string(ib->cost_iron))
+                            : ("Em obra: " + std::to_string(static_cast<int>(100.0f * ib->build_progress / std::max(0.1f, isp.work_required))) + "%"))));
                 renderer.draw_text(font, tex_font, st_line, 682.0f, 134.0f, 0.82f,
                                    ib->infested ? bani::video::Color4{1.0f, 0.45f, 0.35f, 1.0f}
                                                 : bani::video::Color4{0.86f, 0.94f, 0.88f, 1.0f});
@@ -3250,20 +3333,27 @@ int main(int argc, char** argv) {
                                loc.get("mainMenu", "NewGame", "New") + " (N)",
                                bani::video::ButtonState::Normal, 1.0f);
 
-            // Left panel: .pkm Mods
-            renderer.draw_text(font, tex_font, "Mods (.pkm) em WinData (clique para ativar):", 152.0f, 136.0f, 0.80f, {0.82f, 0.90f, 0.96f, 1.0f});
+            // Left panel: .pkm Mods (with Load Order Up/Dn + Red Conflict Detection!)
+            renderer.draw_text(font_sm, tex_font_sm, "Mods (.pkm) em WinData (clique p/ ativar, Up/Dn = prioridade):", 152.0f, 138.0f, 1.0f, {0.86f, 0.92f, 0.96f, 1.0f});
             const auto& all_mods = mod_mgr.mods();
             for (size_t i = 0; i < all_mods.size() && i < 12; ++i) {
                 const float ry = 160.0f + static_cast<float>(i) * 30.0f;
                 const auto& m = all_mods[i];
-                renderer.draw_rect(152.0f, ry, 468.0f, 26.0f,
-                                   m.enabled ? bani::video::Color4{0.18f, 0.34f, 0.22f, 0.92f}
-                                             : bani::video::Color4{0.12f, 0.13f, 0.16f, 0.88f});
-                const std::string line = std::string(m.enabled ? "[ON]  " : "[OFF] ") + m.filename +
-                                         " (v" + std::to_string(m.version) + ", " + std::to_string(m.file_count) + "f)";
-                renderer.draw_text(font, tex_font, line, 160.0f, ry + 3.0f, 0.78f,
-                                   m.enabled ? bani::video::Color4{0.85f, 1.0f, 0.86f, 1.0f}
-                                             : bani::video::Color4{0.84f, 0.86f, 0.90f, 1.0f});
+                const bani::video::Color4 row_bg = m.has_conflict
+                    ? bani::video::Color4{0.46f, 0.14f, 0.14f, 0.94f}
+                    : (m.enabled ? bani::video::Color4{0.18f, 0.34f, 0.22f, 0.92f}
+                                 : bani::video::Color4{0.12f, 0.13f, 0.16f, 0.88f});
+                renderer.draw_rect(152.0f, ry, 398.0f, 26.0f, row_bg);
+                const std::string line = std::string(m.enabled ? "[ON]  " : "[OFF] ") +
+                                         (m.name.empty() ? m.filename : m.name) +
+                                         " (" + std::to_string(m.file_count) + "f)" +
+                                         (m.has_conflict ? " [CONFLITO]" : "");
+                renderer.draw_text(font_sm, tex_font_sm, line, 158.0f, ry + 5.0f, 1.0f,
+                                   m.has_conflict ? bani::video::Color4{1.0f, 0.72f, 0.72f, 1.0f}
+                                                  : (m.enabled ? bani::video::Color4{0.85f, 1.0f, 0.86f, 1.0f}
+                                                               : bani::video::Color4{0.86f, 0.88f, 0.90f, 1.0f}));
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 554.0f, ry + 1.0f, 30.0f, 24.0f, "^", bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 588.0f, ry + 1.0f, 30.0f, 24.0f, "v", bani::video::ButtonState::Normal, 1.0f);
             }
             renderer.draw_rect(152.0f, 552.0f, 188.0f, 42.0f, {0.24f, 0.38f, 0.22f, 0.96f});
             renderer.draw_text(font, tex_font, "Aplicar Mods", 184.0f, 562.0f, 0.90f, {0.96f, 1.0f, 0.94f, 1.0f});
@@ -3511,6 +3601,37 @@ int main(int argc, char** argv) {
             renderer.draw_text(font, tex_font, sim.tutorial().step_goal, 26.0f, 104.0f, 0.74f, {0.90f, 0.96f, 0.92f, 1.0f});
         }
 
+        // 10. Authentic Banished Startup Main Menu (Dialog\MainMenu floating over live orbiting 3D village!)
+        if (st.on_title_screen && !st.show_menu && !st.show_new_game && !st.show_options && !st.show_achievements) {
+            renderer.draw_rect(0.0f, 0.0f, 1280.0f, 720.0f, {0.0f, 0.0f, 0.0f, 0.24f});
+            const std::string title = loc.get("mainMenu", "Title", "Banished");
+            const float tw = bani::video::D3D11Renderer::measure_text_width(font_lg, title, 1.35f);
+            // Subtle shadow + rich gold Banished title
+            renderer.draw_text(font_lg, tex_font_lg, title, (1280.0f - tw) * 0.5f + 3.0f, 118.0f + 3.0f, 1.35f, {0.04f, 0.03f, 0.02f, 0.90f});
+            renderer.draw_text(font_lg, tex_font_lg, title, (1280.0f - tw) * 0.5f, 118.0f, 1.35f, {0.98f, 0.82f, 0.24f, 1.0f});
+
+            chrome.draw_panel(renderer, 490.0f, 248.0f, 300.0f, 404.0f, bani::video::PanelStyle::Dialog);
+            const std::string labels[7] = {
+                loc.get("mainMenu", "NewGame", "New"),
+                loc.get("mainMenu", "Resume", "Resume"),
+                loc.get("mainMenu", "LoadGame", "Load"),
+                loc.get("mainMenu", "Tutorial", "Tutorial"),
+                loc.get("mainMenu", "Achievement", "Achievements"),
+                loc.get("mainMenu", "Mod", "Mods"),
+                loc.get("mainMenu", "Options", "Options"),
+            };
+            for (int i = 0; i < 7; ++i) {
+                const float by = 268.0f + static_cast<float>(i) * 46.0f;
+                const bool hov = (st.mouse_x >= 516 && st.mouse_x <= 764 && st.mouse_y >= by && st.mouse_y <= by + 38.0f);
+                chrome.draw_button(renderer, font_md, tex_font_md, 516.0f, by, 248.0f, 38.0f,
+                                   labels[i], hov ? bani::video::ButtonState::Hover : bani::video::ButtonState::Normal, 1.0f);
+            }
+            const bool qhov = (st.mouse_x >= 516 && st.mouse_x <= 764 && st.mouse_y >= 596 && st.mouse_y <= 634);
+            chrome.draw_button(renderer, font_md, tex_font_md, 516.0f, 596.0f, 248.0f, 38.0f,
+                               loc.get("mainMenu", "Quit", "Quit"),
+                               qhov ? bani::video::ButtonState::Hover : bani::video::ButtonState::Normal, 1.0f);
+        }
+
         renderer.end_frame(!smoke_test);
     };
 
@@ -3548,7 +3669,7 @@ int main(int argc, char** argv) {
     };
     size_t playlist_cursor = 0;
     auto pick_music_track = [&]() -> const char* {
-        if (st.show_menu) return "Audio\\Music\\Menu_music.crs";
+        if (st.show_menu || st.on_title_screen) return "Audio\\Music\\Menu_music.crs";
         if (sim.sick_count() > 0) return "Audio\\Music\\Outbreak_music.crs";
         if (sim.trader_boat().docked) return "Audio\\Music\\Merchant_music.crs";
         if (sim.is_winter()) return WINTER_TRACKS[playlist_cursor % 3];
@@ -3758,6 +3879,13 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+        }
+        if (st.request_quit) {
+            running = false;
+            continue;
+        }
+        if (st.on_title_screen) {
+            st.cam_yaw += dt * 0.14f;
         }
         render_frame(dt);
     }

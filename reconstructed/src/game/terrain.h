@@ -57,7 +57,11 @@ public:
     void set_tile(int tx, int ty, TileState s);
 
     bool is_walkable(int tx, int ty) const;
-    bool can_place_footprint(int tx, int ty, int fw, int fh) const;
+    static bool is_clearable(TileState s) {
+        return s == TileState::Free || s == TileState::Tree || s == TileState::Stone || s == TileState::Iron;
+    }
+    bool can_place_footprint(int tx, int ty, int fw, int fh,
+                             bool allow_water = false, bool allow_steep = false) const;
 
     // Builds 3D vertex/index buffers for terrain ground and river water plane.
     void build_terrain_mesh(std::vector<asset::Vertex3D>& out_verts,

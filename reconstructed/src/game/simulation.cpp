@@ -221,7 +221,6 @@ int VillageSimulation::apply_templates(const io::VirtualFS& vfs) {
 bool VillageSimulation::can_place_custom_building(uint16_t custom_idx, int tx, int ty, int rotation) const {
     if (custom_idx >= custom_buildings_.size()) return false;
     const auto& cb = custom_buildings_[custom_idx];
-    if (resources_.logs < cb.cost_logs || resources_.stone < cb.cost_stone || resources_.iron < cb.cost_iron) return false;
     const int fw = (rotation % 2 == 0) ? cb.footprint_w : cb.footprint_h;
     const int fh = (rotation % 2 == 0) ? cb.footprint_h : cb.footprint_w;
     return terrain_.can_place_footprint(tx, ty, fw, fh);
@@ -230,12 +229,14 @@ bool VillageSimulation::can_place_custom_building(uint16_t custom_idx, int tx, i
 uint32_t VillageSimulation::place_custom_building(uint16_t custom_idx, int tx, int ty, int rotation) {
     if (!can_place_custom_building(custom_idx, tx, ty, rotation)) return 0;
     const auto& cb = custom_buildings_[custom_idx];
-    resources_.logs -= cb.cost_logs;
-    resources_.stone -= cb.cost_stone;
-    resources_.iron -= cb.cost_iron;
 
     const int fw = (rotation % 2 == 0) ? cb.footprint_w : cb.footprint_h;
     const int fh = (rotation % 2 == 0) ? cb.footprint_h : cb.footprint_w;
+    for (auto& n : naturals_) {
+        if (n.alive && n.tx >= tx && n.tx < tx + fw && n.ty >= ty && n.ty < ty + fh) {
+            n.marked_for_harvest = true;
+        }
+    }
 
     Building b;
     b.id = next_id_++;
@@ -246,6 +247,12 @@ uint32_t VillageSimulation::place_custom_building(uint16_t custom_idx, int tx, i
     b.rotation = rotation & 3;
     b.width = fw;
     b.height = fh;
+    b.cost_logs = cb.cost_logs;
+    b.cost_stone = cb.cost_stone;
+    b.cost_iron = cb.cost_iron;
+    b.delivered_logs = 0;
+    b.delivered_stone = 0;
+    b.delivered_iron = 0;
     b.build_progress = 0.0f;
     b.complete = false;
     buildings_.push_back(b);
@@ -624,38 +631,62 @@ bool VillageSimulation::can_afford(BuildingType type) const {
 }
 
 bool VillageSimulation::can_place_building(BuildingType type, int tx, int ty, int rotation) const {
-    if (!can_afford(type)) return false;
+    // Authentic Banished: blueprints can ALWAYS be placed regardless of current resources,
+    // and trees/stone/iron on the footprint do NOT block placement (they are cleared by Laborers).
     if (type == BuildingType::DirtRoad) {
-        return terrain_.in_bounds(tx, ty) && terrain_.tile(tx, ty) == TileState::Free;
+        return terrain_.in_bounds(tx, ty) && Terrain::is_clearable(terrain_.tile(tx, ty));
     }
     if (type == BuildingType::StoneRoad) {
-        return terrain_.in_bounds(tx, ty) &&
-               (terrain_.tile(tx, ty) == TileState::Free || terrain_.tile(tx, ty) == TileState::Road);
+        if (!terrain_.in_bounds(tx, ty)) return false;
+        const TileState s = terrain_.tile(tx, ty);
+        return Terrain::is_clearable(s) || s == TileState::Road;
     }
     if (type == BuildingType::WoodBridge) {
-        return terrain_.in_bounds(tx, ty) &&
-               (terrain_.tile(tx, ty) == TileState::Water || terrain_.tile(tx, ty) == TileState::Free);
+        if (!terrain_.in_bounds(tx, ty)) return false;
+        const TileState s = terrain_.tile(tx, ty);
+        return s == TileState::Water || Terrain::is_clearable(s);
     }
     const auto& sp = spec(type);
     const int fw = (rotation % 2 == 0) ? sp.footprint_w : sp.footprint_h;
     const int fh = (rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
-    return terrain_.can_place_footprint(tx, ty, fw, fh);
+    const bool allow_water = (type == BuildingType::FishermansDock || type == BuildingType::TradingPost);
+    const bool allow_steep = (type == BuildingType::IronMine || type == BuildingType::Tunnel);
+    return terrain_.can_place_footprint(tx, ty, fw, fh, allow_water, allow_steep);
 }
 
 uint32_t VillageSimulation::place_building(BuildingType type, int tx, int ty, int rotation, uint8_t variant) {
     if (!can_place_building(type, tx, ty, rotation)) return 0;
 
+    auto mark_footprint_naturals = [&](int x0, int y0, int w, int h, bool instant_clear) {
+        for (auto& n : naturals_) {
+            if (!n.alive) continue;
+            if (n.tx >= x0 && n.tx < x0 + w && n.ty >= y0 && n.ty < y0 + h) {
+                if (instant_clear) {
+                    n.alive = false;
+                    if (n.kind == NaturalKind::StoneRock) resources_.stone += n.yield_amount;
+                    else if (n.kind == NaturalKind::IronOre) resources_.iron += n.yield_amount;
+                    else resources_.logs += n.yield_amount;
+                } else {
+                    n.marked_for_harvest = true;
+                }
+            }
+        }
+    };
+
     if (type == BuildingType::DirtRoad) {
+        mark_footprint_naturals(tx, ty, 1, 1, true);
         terrain_.set_tile(tx, ty, TileState::Road);
         return next_id_++;
     }
     if (type == BuildingType::StoneRoad) {
-        resources_.stone = std::max(0, resources_.stone - 1);
+        mark_footprint_naturals(tx, ty, 1, 1, true);
+        if (resources_.stone > 0) resources_.stone -= 1;
         terrain_.set_tile(tx, ty, TileState::StoneRoad);
         return next_id_++;
     }
     if (type == BuildingType::WoodBridge) {
-        resources_.logs = std::max(0, resources_.logs - 4);
+        mark_footprint_naturals(tx, ty, 1, 1, true);
+        resources_.logs = std::max(0, resources_.logs - std::min(4, resources_.logs));
         terrain_.set_tile(tx, ty, TileState::Bridge);
         Building b;
         b.id = next_id_++;
@@ -670,12 +701,11 @@ uint32_t VillageSimulation::place_building(BuildingType type, int tx, int ty, in
     }
 
     const auto& sp = spec(type);
-    resources_.logs -= sp.cost_logs;
-    resources_.stone -= sp.cost_stone;
-    resources_.iron -= sp.cost_iron;
-
     const int fw = (rotation % 2 == 0) ? sp.footprint_w : sp.footprint_h;
     const int fh = (rotation % 2 == 0) ? sp.footprint_h : sp.footprint_w;
+
+    // Mark any trees/rocks/iron inside the footprint for automatic clearing (Stage 1)
+    mark_footprint_naturals(tx, ty, fw, fh, false);
 
     Building b;
     b.id = next_id_++;
@@ -686,6 +716,12 @@ uint32_t VillageSimulation::place_building(BuildingType type, int tx, int ty, in
     b.width = fw;
     b.height = fh;
     b.variant = variant;
+    b.cost_logs = sp.cost_logs;
+    b.cost_stone = sp.cost_stone;
+    b.cost_iron = sp.cost_iron;
+    b.delivered_logs = 0;
+    b.delivered_stone = 0;
+    b.delivered_iron = 0;
     b.build_progress = 0.0f;
     b.complete = false;
     if (type == BuildingType::IronMine) b.remaining_yield = unlimited_mines_ ? -1 : 400;
@@ -694,7 +730,9 @@ uint32_t VillageSimulation::place_building(BuildingType type, int tx, int ty, in
 
     for (int y = ty; y < ty + fh; ++y) {
         for (int x = tx; x < tx + fw; ++x) {
-            terrain_.set_tile(x, y, TileState::Building);
+            if (terrain_.tile(x, y) != TileState::Water) {
+                terrain_.set_tile(x, y, TileState::Building);
+            }
         }
     }
     return b.id;
@@ -706,16 +744,18 @@ bool VillageSimulation::can_place_rect_building(BuildingType type, int tx, int t
     const int max_s = (type == BuildingType::StorageYard) ? 10
                     : (type == BuildingType::CropField || type == BuildingType::Orchard) ? 15 : 20;
     if (w < min_s || h < min_s || w > max_s || h > max_s) return false;
-    if (!can_afford(type)) return false;
-    return terrain_.can_place_footprint(tx, ty, w, h);
+    return terrain_.can_place_footprint(tx, ty, w, h, false, false);
 }
 
 uint32_t VillageSimulation::place_rect_building(BuildingType type, int tx, int ty, int w, int h, uint8_t variant) {
     if (!can_place_rect_building(type, tx, ty, w, h)) return 0;
     const auto& sp = spec(type);
-    resources_.logs = std::max(0, resources_.logs - sp.cost_logs);
-    resources_.stone = std::max(0, resources_.stone - sp.cost_stone);
-    resources_.iron = std::max(0, resources_.iron - sp.cost_iron);
+
+    for (auto& n : naturals_) {
+        if (n.alive && n.tx >= tx && n.tx < tx + w && n.ty >= ty && n.ty < ty + h) {
+            n.marked_for_harvest = true;
+        }
+    }
 
     Building b;
     b.id = next_id_++;
@@ -726,6 +766,12 @@ uint32_t VillageSimulation::place_rect_building(BuildingType type, int tx, int t
     b.width = w;
     b.height = h;
     b.variant = variant;
+    b.cost_logs = sp.cost_logs;
+    b.cost_stone = sp.cost_stone;
+    b.cost_iron = sp.cost_iron;
+    b.delivered_logs = 0;
+    b.delivered_stone = 0;
+    b.delivered_iron = 0;
     b.build_progress = 0.0f;
     b.complete = false;
     buildings_.push_back(b);
@@ -745,13 +791,12 @@ bool VillageSimulation::upgrade_building(uint32_t building_id) {
         if (!b.complete || b.type != BuildingType::WoodHouse) return false;
         const auto& wsp = spec(BuildingType::WoodHouse);
         const auto& ssp = spec(BuildingType::StoneHouse);
-        const int diff_logs = std::max(0, ssp.cost_logs - wsp.cost_logs / 2);
-        const int diff_stone = std::max(0, ssp.cost_stone - wsp.cost_stone / 2);
-        const int diff_iron = std::max(0, ssp.cost_iron);
-        if (resources_.logs < diff_logs || resources_.stone < diff_stone || resources_.iron < diff_iron) return false;
-        resources_.logs -= diff_logs;
-        resources_.stone -= diff_stone;
-        resources_.iron -= diff_iron;
+        b.cost_logs = std::max(0, ssp.cost_logs - wsp.cost_logs / 2);
+        b.cost_stone = std::max(0, ssp.cost_stone - wsp.cost_stone / 2);
+        b.cost_iron = std::max(0, ssp.cost_iron);
+        b.delivered_logs = 0;
+        b.delivered_stone = 0;
+        b.delivered_iron = 0;
         b.type = BuildingType::StoneHouse;
         b.complete = false;
         b.build_progress = 0.0f;
@@ -767,12 +812,28 @@ int VillageSimulation::place_road_line(int x0, int y0, int x1, int y1, bool ston
         if (!terrain_.in_bounds(x, y)) return;
         const TileState ts = terrain_.tile(x, y);
         if (stone_road) {
-            if ((ts == TileState::Free || ts == TileState::Road) && resources_.stone >= 1) {
-                --resources_.stone;
+            if (Terrain::is_clearable(ts) || ts == TileState::Road) {
+                for (auto& n : naturals_) {
+                    if (n.alive && n.tx == x && n.ty == y) {
+                        n.alive = false;
+                        if (n.kind == NaturalKind::StoneRock) resources_.stone += n.yield_amount;
+                        else if (n.kind == NaturalKind::IronOre) resources_.iron += n.yield_amount;
+                        else resources_.logs += n.yield_amount;
+                    }
+                }
+                if (resources_.stone > 0) --resources_.stone;
                 terrain_.set_tile(x, y, TileState::StoneRoad);
                 ++placed;
             }
-        } else if (ts == TileState::Free) {
+        } else if (Terrain::is_clearable(ts)) {
+            for (auto& n : naturals_) {
+                if (n.alive && n.tx == x && n.ty == y) {
+                    n.alive = false;
+                    if (n.kind == NaturalKind::StoneRock) resources_.stone += n.yield_amount;
+                    else if (n.kind == NaturalKind::IronOre) resources_.iron += n.yield_amount;
+                    else resources_.logs += n.yield_amount;
+                }
+            }
             terrain_.set_tile(x, y, TileState::Road);
             ++placed;
         }
@@ -1062,9 +1123,15 @@ bool VillageSimulation::demolish_building(uint32_t building_id) {
                 }
             }
         }
-        // Refund 50% of building materials
-        resources_.logs += sp.cost_logs / 2;
-        resources_.stone += sp.cost_stone / 2;
+        // Authentic Banished: incomplete site refunds 100% of delivered materials; completed building refunds 50%
+        if (!b.complete) {
+            resources_.logs += b.delivered_logs;
+            resources_.stone += b.delivered_stone;
+            resources_.iron += b.delivered_iron;
+        } else {
+            resources_.logs += sp.cost_logs / 2;
+            resources_.stone += sp.cost_stone / 2;
+        }
         resources_.iron += sp.cost_iron / 2;
         // Remove any livestock owned by demolished Pasture
         livestock_.erase(std::remove_if(livestock_.begin(), livestock_.end(),
@@ -2357,6 +2424,56 @@ void VillageSimulation::update_citizen(Citizen& c, float dt) {
                 break;
             }
             const auto& sp = spec(target->type);
+            const int bw = building_width(*target);
+            const int bh = building_height(*target);
+
+            // Stage 1: Clear any trees/rocks/iron remaining inside the building footprint!
+            NaturalObject* blocker = nullptr;
+            for (auto& n : naturals_) {
+                if (n.alive && n.tx >= target->tx && n.tx < target->tx + bw &&
+                    n.ty >= target->ty && n.ty < target->ty + bh) {
+                    blocker = &n;
+                    break;
+                }
+            }
+            if (blocker) {
+                blocker->alive = false;
+                if (blocker->kind == NaturalKind::StoneRock) resources_.stone += blocker->yield_amount;
+                else if (blocker->kind == NaturalKind::IronOre) resources_.iron += blocker->yield_amount;
+                else resources_.logs += blocker->yield_amount;
+                break;
+            }
+
+            // Stage 2: Deliver required logs/stone/iron gradually from town stock to construction site!
+            if (target->needs_resources()) {
+                bool delivered_any = false;
+                if (target->delivered_logs < target->cost_logs && resources_.logs > 0) {
+                    const int take = std::min(2, std::min(resources_.logs, target->cost_logs - target->delivered_logs));
+                    resources_.logs -= take;
+                    target->delivered_logs += take;
+                    delivered_any = true;
+                }
+                if (target->delivered_stone < target->cost_stone && resources_.stone > 0) {
+                    const int take = std::min(2, std::min(resources_.stone, target->cost_stone - target->delivered_stone));
+                    resources_.stone -= take;
+                    target->delivered_stone += take;
+                    delivered_any = true;
+                }
+                if (target->delivered_iron < target->cost_iron && resources_.iron > 0) {
+                    const int take = std::min(2, std::min(resources_.iron, target->cost_iron - target->delivered_iron));
+                    resources_.iron -= take;
+                    target->delivered_iron += take;
+                    delivered_any = true;
+                }
+                if (!delivered_any) {
+                    // Waiting for town resources to be gathered
+                    c.task = CitizenTask::Idle;
+                    c.action_timer = 1.0f;
+                }
+                break;
+            }
+
+            // Stage 3: Build structure once footprint is clear and all materials are delivered!
             target->build_progress += dt * 1.8f;
             if (target->build_progress >= sp.work_required) {
                 target->build_progress = sp.work_required;

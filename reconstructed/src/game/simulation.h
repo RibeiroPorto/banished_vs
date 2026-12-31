@@ -232,6 +232,15 @@ struct Building {
     int local_food = 0;       // Local building storage (Houses, Market, Barns)
     int local_fuel = 0;       // Local firewood/coal storage (Houses, Market)
     int local_goods = 0;      // Local trade/market stock (TradingPost, Market)
+    int cost_logs = 0;        // Required logs for construction/upgrade
+    int cost_stone = 0;       // Required stone for construction/upgrade
+    int cost_iron = 0;        // Required iron for construction/upgrade
+    int delivered_logs = 0;   // Logs hauled to site so far
+    int delivered_stone = 0;  // Stone hauled to site so far
+    int delivered_iron = 0;   // Iron hauled to site so far
+    bool needs_resources() const {
+        return delivered_logs < cost_logs || delivered_stone < cost_stone || delivered_iron < cost_iron;
+    }
 };
 
 struct TraderBoatState {
