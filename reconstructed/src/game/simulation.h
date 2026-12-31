@@ -238,9 +238,31 @@ struct Building {
     int delivered_logs = 0;   // Logs hauled to site so far
     int delivered_stone = 0;  // Stone hauled to site so far
     int delivered_iron = 0;   // Iron hauled to site so far
+    int target_workers = 1;   // Per-building worker allocation (Dialog\Work_workersUpDown)
+    int season_produced = 0;  // Units produced in current year (Dialog\Work)
+    int prev_year_produced = 0; // Units produced in previous year (Dialog\Work)
+    int pasture_max_animals = 10; // Slider limit for Pasture herd size (Dialog\Pasture_slider)
     bool needs_resources() const {
         return delivered_logs < cost_logs || delivered_stone < cost_stone || delivered_iron < cost_iron;
     }
+};
+
+enum class EventCategory : uint8_t {
+    Town = 0,
+    Death = 1,
+    DeathOld = 2,
+    Disaster = 3,
+    Storage = 4,
+};
+
+struct GameEvent {
+    uint32_t id = 0;
+    EventCategory category = EventCategory::Town;
+    std::string text;
+    float wx = 0.0f;
+    float wy = 0.0f;
+    bool has_pos = false;
+    float age_sec = 0.0f;
 };
 
 struct TraderBoatState {
@@ -434,7 +456,22 @@ public:
     ResourceLimits& limits() { return limits_; }
     const ResourceLimits& limits() const { return limits_; }
     const std::vector<std::string>& event_log() const { return event_log_; }
-    void push_event(const std::string& msg);
+    const std::vector<GameEvent>& rich_events() const { return rich_events_; }
+    void push_event(const std::string& msg, EventCategory cat = EventCategory::Town,
+                    float wx = 0.0f, float wy = 0.0f, bool has_pos = false);
+
+    // Phase 19-20: Per-building worker/harvest/pasture controls & Official Value-Based Economy (RawMaterial*_value.crs)
+    bool adjust_building_workers(uint32_t building_id, int delta);
+    bool harvest_now(uint32_t building_id);
+    bool set_pasture_limit(uint32_t building_id, int max_animals);
+    bool split_pasture(uint32_t building_id);
+    int pasture_animal_count(uint32_t building_id) const;
+    static int trade_value(int item_id); // 0=Food:1,1=Log:2,2=Firewood:4,3=Herb:4,4=Iron:5,5=Coal:6,6=Stone:7,7=Tool:8,8=Ale:8,9=Coat:15,10=WarmCoat:20,11=CropSeed:2500,12=OrchardSeed:2500,13=Livestock:600
+    static const char* trade_item_name(int item_id);
+    int trading_post_stock(int item_id) const;
+    bool transfer_trading_post_stock(int item_id, int delta);
+    bool execute_value_trade(int buy_item, int buy_qty, int sell_item, int sell_qty, bool is_order = false);
+    bool dismiss_trader_boat();
 
     // Selection helpers (returns building id at (wx, wy), or 0 if none)
     uint32_t find_building_at(float wx, float wy) const;
@@ -558,6 +595,9 @@ private:
     std::vector<Wildlife> wildlife_;
     std::vector<Livestock> livestock_;
     std::vector<std::string> event_log_;
+    std::vector<GameEvent> rich_events_;
+    std::array<int, 11> trade_post_inv_{}; // TradingPost dock inventory stocked by Traders (0..10)
+    TerrainStyle terrain_style_ = TerrainStyle::Valleys;
     TraderBoatState trader_boat_;
     TornadoState tornado_;
     bool disasters_enabled_ = true;

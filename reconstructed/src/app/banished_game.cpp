@@ -715,8 +715,22 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
                 bani::io::BanishedSaveMeta meta;
                 if (st.sim->load_banished_sav(item.path, &meta)) {
                     if (st.audio && st.sfx_place) st.audio->play_sound(*st.sfx_place, false, 0.7f);
-                    st.cam_x = static_cast<float>(st.sim->terrain().width()) * 0.5f;
-                    st.cam_y = static_cast<float>(st.sim->terrain().height()) * 0.5f;
+                    st.on_title_screen = false;
+                    // Center camera on loaded town's actual buildings!
+                    double cx_sum = 0.0, cy_sum = 0.0;
+                    int bcnt_c = 0;
+                    for (const auto& lb : st.sim->buildings()) {
+                        cx_sum += static_cast<double>(lb.tx);
+                        cy_sum += static_cast<double>(lb.ty);
+                        ++bcnt_c;
+                    }
+                    if (bcnt_c > 0) {
+                        st.cam_x = static_cast<float>(cx_sum / bcnt_c);
+                        st.cam_y = static_cast<float>(cy_sum / bcnt_c);
+                    } else {
+                        st.cam_x = static_cast<float>(st.sim->terrain().width()) * 0.5f;
+                        st.cam_y = static_cast<float>(st.sim->terrain().height()) * 0.5f;
+                    }
                     st.request_rebuild_terrain = true;
                     set_banner(st, "Savegame carregado: " + meta.town_name +
                                    " (" + std::to_string(st.sim->buildings().size()) + " edificios, " +
@@ -744,11 +758,16 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
             return true;
         }
         if (st.sim) {
-            // [Chamar Barco] (x=838..1030, y=378..410)
+            // [Chamar / Dispensar Barco] (x=838..1030, y=378..410)
             if (mx >= 838 && mx <= 1030 && my >= 378 && my <= 410) {
-                st.sim->summon_trader_boat();
+                if (st.sim->trader_boat().docked) {
+                    st.sim->dismiss_trader_boat();
+                    set_banner(st, "Barco mercador dispensado!");
+                } else {
+                    st.sim->summon_trader_boat();
+                    set_banner(st, "Barco Mercador chamado no rio!");
+                }
                 if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
-                set_banner(st, "Barco Mercador chamado no rio!");
                 return true;
             }
             // [Auto-Compra ON/OFF] (x=1042..1240, y=378..410)
@@ -2801,6 +2820,50 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        // Phase 18: 3D Terrain-Anchored Perimeter Border + Directional Entrance Arrow (stays locked to 3D world when moving camera!)
+        if (st.build_mode && st.hover_hit.hit && !st.lmb_area_drag) {
+            const auto& sp = sim.spec(st.selected_build);
+            const int fw = std::max(1, (st.build_rot % 2 == 0) ? sp.footprint_w : sp.footprint_h);
+            const int fh = std::max(1, (st.build_rot % 2 == 0) ? sp.footprint_h : sp.footprint_w);
+            const float x0 = static_cast<float>(st.hover_hit.tx - fw / 2);
+            const float y0 = static_cast<float>(st.hover_hit.ty - fh / 2);
+            const float x1 = x0 + static_cast<float>(fw);
+            const float y1 = y0 + static_cast<float>(fh);
+            const bani::video::Color4 bcol{0.96f, 0.94f, 0.45f, 0.92f};
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x0, y0, x1, y0, 0.14f, 0.14f, bcol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x1, y0, x1, y1, 0.14f, 0.14f, bcol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x1, y1, x0, y1, 0.14f, 0.14f, bcol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x0, y1, x0, y0, 0.14f, 0.14f, bcol);
+            // 3D Directional Entrance Arrow (rotates with R, shows road-facing side!)
+            const float cx = (x0 + x1) * 0.5f;
+            const float cy = (y0 + y1) * 0.5f;
+            const float ang = static_cast<float>(st.build_rot & 3) * 1.5707963f;
+            const float fx = std::sin(ang);
+            const float fy = -std::cos(ang);
+            const float half_ext = (st.build_rot % 2 == 0) ? (fh * 0.5f) : (fw * 0.5f);
+            const float ax0 = cx + fx * (half_ext + 0.15f);
+            const float ay0 = cy + fy * (half_ext + 0.15f);
+            const float ax1 = cx + fx * (half_ext + 1.35f);
+            const float ay1 = cy + fy * (half_ext + 1.35f);
+            const float rx = -fy * 0.45f, ry = fx * 0.45f;
+            const bani::video::Color4 acol{1.0f, 0.88f, 0.20f, 0.96f};
+            append_ground_segment(overlay_3d_verts, sim.terrain(), ax0, ay0, ax1, ay1, 0.18f, 0.16f, acol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), ax1, ay1, ax1 - fx * 0.5f + rx, ay1 - fy * 0.5f + ry, 0.16f, 0.16f, acol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), ax1, ay1, ax1 - fx * 0.5f - rx, ay1 - fy * 0.5f - ry, 0.16f, 0.16f, acol);
+        }
+        if (st.lmb_area_drag && st.hover_hit.hit) {
+            const float x0 = static_cast<float>(std::min(st.drag_start_tx, st.hover_hit.tx));
+            const float y0 = static_cast<float>(std::min(st.drag_start_ty, st.hover_hit.ty));
+            const float x1 = static_cast<float>(std::max(st.drag_start_tx, st.hover_hit.tx) + 1);
+            const float y1 = static_cast<float>(std::max(st.drag_start_ty, st.hover_hit.ty) + 1);
+            const bani::video::Color4 ecol = st.harvest_mode
+                ? bani::video::Color4{1.0f, 0.86f, 0.24f, 0.95f}
+                : bani::video::Color4{0.48f, 0.98f, 0.52f, 0.95f};
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x0, y0, x1, y0, 0.16f, 0.16f, ecol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x1, y0, x1, y1, 0.16f, 0.16f, ecol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x1, y1, x0, y1, 0.16f, 0.16f, ecol);
+            append_ground_segment(overlay_3d_verts, sim.terrain(), x0, y1, x0, y0, 0.16f, 0.16f, ecol);
+        }
         if (!overlay_3d_verts.empty()) {
             renderer.draw_world_tris(overlay_3d_verts, nullptr, false, true);
         }
@@ -2973,29 +3036,21 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Drag selection box (Harvest/Clear or Road Line indicator)
-        if (st.lmb_area_drag) {
-            const float x0 = static_cast<float>(std::min(st.drag_start_mx, st.mouse_x));
-            const float y0 = static_cast<float>(std::min(st.drag_start_my, st.mouse_y));
-            const float bw = static_cast<float>(std::abs(st.mouse_x - st.drag_start_mx));
-            const float bh = static_cast<float>(std::abs(st.mouse_y - st.drag_start_my));
-            const bani::video::Color4 fill = st.harvest_mode
-                ? bani::video::Color4{0.95f, 0.78f, 0.20f, 0.22f}
-                : bani::video::Color4{0.55f, 0.85f, 0.45f, 0.22f};
-            const bani::video::Color4 edge = st.harvest_mode
-                ? bani::video::Color4{1.0f, 0.88f, 0.30f, 0.90f}
-                : bani::video::Color4{0.65f, 0.98f, 0.55f, 0.90f};
-            renderer.draw_rect(x0, y0, bw, bh, fill);
-            renderer.draw_rect(x0, y0, bw, 2.0f, edge);
-            renderer.draw_rect(x0, y0 + bh - 2.0f, bw, 2.0f, edge);
-            renderer.draw_rect(x0, y0, 2.0f, bh, edge);
-            renderer.draw_rect(x0 + bw - 2.0f, y0, 2.0f, bh, edge);
-            if (st.hover_hit.hit) {
-                const int dw = std::abs(st.hover_hit.tx - st.drag_start_tx) + 1;
-                const int dh = std::abs(st.hover_hit.ty - st.drag_start_ty) + 1;
+        // Phase 18: 3D World-Projected Dimension Label anchored to the 3D terrain selection (NO screen-space 2D drag box!)
+        if (st.lmb_area_drag && st.hover_hit.hit) {
+            const int x0 = std::min(st.drag_start_tx, st.hover_hit.tx);
+            const int y0 = std::min(st.drag_start_ty, st.hover_hit.ty);
+            const int dw = std::abs(st.hover_hit.tx - st.drag_start_tx) + 1;
+            const int dh = std::abs(st.hover_hit.ty - st.drag_start_ty) + 1;
+            const float cx = static_cast<float>(x0) + static_cast<float>(dw) * 0.5f;
+            const float cy = static_cast<float>(y0) + static_cast<float>(dh) * 0.5f;
+            const float cz = sim.terrain().height_at_world(cx, cy) + 0.8f;
+            float sx = 0.0f, sy = 0.0f;
+            if (bani::math::Mat4::world_to_screen({cx, cy, cz}, vp, static_cast<float>(renderer.width()), static_cast<float>(renderer.height()), sx, sy)) {
                 const std::string dim = std::to_string(dw) + " x " + std::to_string(dh);
-                renderer.draw_rect(x0 + 4.0f, y0 - 24.0f, 78.0f, 22.0f, {0.06f, 0.07f, 0.09f, 0.90f});
-                renderer.draw_text(font, tex_font, dim, x0 + 10.0f, y0 - 23.0f, 0.78f, {0.99f, 0.93f, 0.52f, 1.0f});
+                const float tw = bani::video::D3D11Renderer::measure_text_width(font_md, dim, 1.0f);
+                chrome.draw_panel(renderer, sx - tw * 0.5f - 10.0f, sy - 14.0f, tw + 20.0f, 26.0f, bani::video::PanelStyle::ToolTip);
+                renderer.draw_text(font_md, tex_font_md, dim, sx - tw * 0.5f, sy - 10.0f, 1.0f, {0.99f, 0.93f, 0.52f, 1.0f});
             }
         }
 
@@ -3152,46 +3207,60 @@ int main(int argc, char** argv) {
                                " S " + std::to_string(ib->delivered_stone) + "/" + std::to_string(ib->cost_stone) +
                                " I " + std::to_string(ib->delivered_iron) + "/" + std::to_string(ib->cost_iron))
                             : ("Em obra: " + std::to_string(static_cast<int>(100.0f * ib->build_progress / std::max(0.1f, isp.work_required))) + "%"))));
-                renderer.draw_text(font, tex_font, st_line, 682.0f, 134.0f, 0.82f,
+                // Phase 19: Authentic Banished 9-Slice Building Inspector (Build / Residence / Work / Crop / Pasture / Storage)
+                if (!ib->complete) {
+                    // Progress bar (Dialog\Build_progress)
+                    const float pct = std::clamp(ib->build_progress / std::max(0.1f, isp.work_required), 0.0f, 1.0f);
+                    chrome.draw_panel(renderer, 682.0f, 120.0f, 388.0f, 16.0f, bani::video::PanelStyle::Sunken);
+                    renderer.draw_rect(685.0f, 123.0f, 382.0f * pct, 10.0f, {0.72f, 0.58f, 0.22f, 0.95f});
+                }
+                renderer.draw_text(font_sm, tex_font_sm, st_line, 682.0f, 140.0f, 1.0f,
                                    ib->infested ? bani::video::Color4{1.0f, 0.45f, 0.35f, 1.0f}
-                                                : bani::video::Color4{0.86f, 0.94f, 0.88f, 1.0f});
+                                                : bani::video::Color4{0.92f, 0.95f, 0.88f, 1.0f});
 
                 std::string extra = "Pegada: " + std::to_string(sim.building_width(*ib)) + "x" + std::to_string(sim.building_height(*ib));
-                if (ib->type == bani::game::BuildingType::Cemetery) extra = "Sepulturas: " + std::to_string(ib->graves_used) + "/" + std::to_string(std::max(4, (sim.building_width(*ib) - 2) * (sim.building_height(*ib) - 2)));
-                else if (ib->type == bani::game::BuildingType::TownHall) extra = "Nomades aguardando: " + std::to_string(sim.pending_nomads()) + " | Dieta: " + std::to_string(sim.diet_variety_count()) + "/4";
+                if (isp.max_workers > 0 && ib->complete) {
+                    extra = "Trabalhadores: " + std::to_string(ib->target_workers) + "/" + std::to_string(isp.max_workers) +
+                            " | Safra: " + std::to_string(ib->season_produced) + " (Ant: " + std::to_string(ib->prev_year_produced) + ")";
+                }
+                if (ib->type == bani::game::BuildingType::WoodHouse || ib->type == bani::game::BuildingType::StoneHouse || ib->type == bani::game::BuildingType::Hostel) {
+                    int occ = 0;
+                    for (const auto& c : sim.citizens()) if (c.home_id == ib->id) ++occ;
+                    extra = "Moradores: " + std::to_string(occ) + "/" + std::to_string(isp.housing_capacity) +
+                            " | Comida: " + std::to_string(ib->local_food) + " | Lenha: " + std::to_string(ib->local_fuel);
+                } else if (ib->type == bani::game::BuildingType::Cemetery) extra = "Sepulturas: " + std::to_string(ib->graves_used) + "/" + std::to_string(std::max(4, (sim.building_width(*ib) - 2) * (sim.building_height(*ib) - 2)));
+                else if (ib->type == bani::game::BuildingType::TownHall) extra = "Nomades: " + std::to_string(sim.pending_nomads()) + " | Dieta: " + std::to_string(sim.diet_variety_count()) + "/4";
                 else if (ib->type == bani::game::BuildingType::IronMine) extra = std::string("Extracao: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Carvao") + " | Rest: " + (sim.unlimited_mines() || ib->remaining_yield < 0 ? std::string("Ilim.") : std::to_string(ib->remaining_yield));
                 else if (ib->type == bani::game::BuildingType::Quarry) extra = "Pedreira | Restante: " + (sim.unlimited_mines() || ib->remaining_yield < 0 ? std::string("Ilimitado") : std::to_string(ib->remaining_yield));
-                else if (ib->type == bani::game::BuildingType::CropField) extra = std::string("Cultura: ") + bani::game::VillageSimulation::crop_name(ib->variant);
-                else if (ib->type == bani::game::BuildingType::Orchard) extra = std::string("Pomar: ") + bani::game::VillageSimulation::orchard_name(ib->variant);
+                else if (ib->type == bani::game::BuildingType::CropField) extra = std::string("Cultura: ") + bani::game::VillageSimulation::crop_name(ib->variant) + " (" + std::to_string(static_cast<int>(ib->crop_growth * 100.0f)) + "%)";
+                else if (ib->type == bani::game::BuildingType::Orchard) extra = std::string("Pomar: ") + bani::game::VillageSimulation::orchard_name(ib->variant) + " (" + std::to_string(static_cast<int>(ib->crop_growth * 100.0f)) + "%)";
                 else if (ib->type == bani::game::BuildingType::Blacksmith) extra = std::string("Ferram.: ") + ((ib->variant % 2 == 0) ? "Ferro" : "Aco (2x)") + " (" + std::to_string(res.iron_tools) + "/" + std::to_string(res.steel_tools) + ")";
                 else if (ib->type == bani::game::BuildingType::Tailor) {
                     static const char* CT[3] = {"Couro", "La", "Quente (2x)"};
                     extra = std::string("Casacos: ") + CT[ib->variant % 3] + " (Q:" + std::to_string(res.warm_coats) + ")";
-                }
-                else if (ib->type == bani::game::BuildingType::Pasture) {
+                } else if (ib->type == bani::game::BuildingType::Pasture) {
                     static const char* SP[3] = {"Vacas", "Ovelhas", "Galinhas"};
-                    extra = std::string("Rebanho: ") + SP[ib->variant % 3] + " (" + std::to_string(sim.building_width(*ib)) + "x" + std::to_string(sim.building_height(*ib)) + ")";
+                    extra = std::string("Rebanho: ") + SP[ib->variant % 3] + " " + std::to_string(sim.pasture_animal_count(ib->id)) + "/" + std::to_string(ib->pasture_max_animals);
                 }
-                renderer.draw_text(font, tex_font, extra, 682.0f, 166.0f, 0.78f, {0.88f, 0.90f, 0.94f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, extra, 682.0f, 168.0f, 1.0f, {0.90f, 0.91f, 0.88f, 1.0f});
                 std::string inv_line = "Dieta:" + std::to_string(sim.diet_variety_count()) + "/4  Aco:" + std::to_string(res.steel_tools) + "  Warm:" + std::to_string(res.warm_coats);
                 if (ib->local_food > 0 || ib->local_fuel > 0 || ib->local_goods > 0) {
                     inv_line = "Local -> Comida:" + std::to_string(ib->local_food) + " Lenha:" + std::to_string(ib->local_fuel) + " Bens:" + std::to_string(ib->local_goods);
                 }
-                renderer.draw_text(font, tex_font, inv_line, 682.0f, 196.0f, 0.74f, {0.80f, 0.86f, 0.90f, 1.0f});
+                renderer.draw_text(font_sm, tex_font_sm, inv_line, 682.0f, 196.0f, 1.0f, {0.82f, 0.88f, 0.90f, 1.0f});
 
-                renderer.draw_rect(682.0f, 236.0f, 122.0f, 36.0f, {0.22f, 0.28f, 0.36f, 0.95f});
-                renderer.draw_text(font, tex_font, ib->work_paused ? "Retomar" : "Pausar", 710.0f, 244.0f, 0.80f, {0.95f, 0.98f, 1.0f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 682.0f, 236.0f, 122.0f, 34.0f,
+                                   ib->work_paused ? "Retomar" : "Pausar",
+                                   ib->work_paused ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
 
                 const char* mid_lbl = ib->infested ? "Limpar Praga"
                     : (ib->type == bani::game::BuildingType::TownHall
                         ? (sim.pending_nomads() > 0 ? "Aceitar Nom." : "Chamar Nom.")
                         : (ib->type == bani::game::BuildingType::TradingPost ? "Comercio"
                            : ((ib->type == bani::game::BuildingType::WoodHouse && ib->complete) ? "Upgr. Pedra" : "Variante")));
-                renderer.draw_rect(814.0f, 236.0f, 130.0f, 36.0f, {0.22f, 0.36f, 0.24f, 0.95f});
-                renderer.draw_text(font, tex_font, mid_lbl, 824.0f, 244.0f, 0.78f, {0.95f, 1.0f, 0.95f, 1.0f});
-
-                renderer.draw_rect(954.0f, 236.0f, 116.0f, 36.0f, {0.46f, 0.18f, 0.18f, 0.95f});
-                renderer.draw_text(font, tex_font, "Demolir", 980.0f, 244.0f, 0.80f, {1.0f, 0.94f, 0.94f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 814.0f, 236.0f, 130.0f, 34.0f, mid_lbl, bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 954.0f, 236.0f, 116.0f, 34.0f,
+                                   ib->complete ? "Demolir" : "Cancelar", bani::video::ButtonState::Normal, 1.0f);
             } else {
                 st.inspected_building_id = 0;
             }
@@ -3206,29 +3275,27 @@ int main(int argc, char** argv) {
                 chrome.draw_window(renderer, font_md, tex_font_md, 668.0f, 86.0f, 416.0f, 202.0f,
                                    ctitle, false, true, static_cast<float>(st.mouse_x), static_cast<float>(st.mouse_y));
 
-                const std::string role = (ci->age < 10.0f) ? "Crianca"
-                    : (ci->is_student ? "Estudante" : bani::game::VillageSimulation::job_name(ci->job));
-                renderer.draw_text(font, tex_font, "Cargo: " + role + (ci->educated ? " [Educado]" : ""),
-                                   682.0f, 134.0f, 0.80f, {0.88f, 0.94f, 0.90f, 1.0f});
-                const std::string health_ln = ci->is_sick
-                    ? (std::string("DOENTE: ") + bani::game::VillageSimulation::disease_name(ci->disease_id))
-                    : ("Saude: " + std::to_string(static_cast<int>(ci->health * 100.0f)) + "% | Felic.: " +
-                       std::to_string(static_cast<int>(ci->happiness * 100.0f)) + "%");
-                renderer.draw_text(font, tex_font, health_ln, 682.0f, 166.0f, 0.78f,
+                // Phase 19: Authentic Dialog\Citizen layout with official 5 Red Hearts & 5 Gold Stars + 9-slice Buttons!
+                const std::string role = (ci->age < 10.0f) ? "Child"
+                    : (ci->is_student ? "Student" : bani::game::VillageSimulation::job_name(ci->job));
+                renderer.draw_text(font_sm, tex_font_sm, role + (ci->educated ? " [Educated]" : " [Uneducated]"),
+                                   682.0f, 124.0f, 1.0f, {0.92f, 0.95f, 0.90f, 1.0f});
+                chrome.draw_five_meter(renderer, 682.0f, 148.0f, 16.0f, ci->health, true);
+                chrome.draw_five_meter(renderer, 810.0f, 148.0f, 16.0f, ci->happiness, false);
+                const std::string status_ln = ci->is_sick
+                    ? (std::string("SICK: ") + bani::game::VillageSimulation::disease_name(ci->disease_id))
+                    : ("Warmth: " + std::to_string(static_cast<int>(ci->warmth * 100.0f)) + "%  |  Home #" +
+                       std::to_string(ci->home_id) + (ci->carrying_barrow ? "  [Barrow]" : ""));
+                renderer.draw_text(font_sm, tex_font_sm, status_ln, 682.0f, 178.0f, 1.0f,
                                    ci->is_sick ? bani::video::Color4{1.0f, 0.45f, 0.38f, 1.0f}
-                                               : bani::video::Color4{0.84f, 0.92f, 0.86f, 1.0f});
-                renderer.draw_text(font, tex_font, "Calor: " + std::to_string(static_cast<int>(ci->warmth * 100.0f)) +
-                                   "% | Casa #" + std::to_string(ci->home_id) + (ci->carrying_barrow ? " | Carrinho" : ""),
-                                   682.0f, 196.0f, 0.76f, {0.80f, 0.86f, 0.90f, 1.0f});
+                                               : bani::video::Color4{0.84f, 0.90f, 0.88f, 1.0f});
 
                 const bool following = (st.follow_citizen_id == ci->id);
-                renderer.draw_rect(682.0f, 236.0f, 186.0f, 36.0f,
-                                   following ? bani::video::Color4{0.46f, 0.38f, 0.16f, 0.96f}
-                                             : bani::video::Color4{0.22f, 0.34f, 0.44f, 0.95f});
-                renderer.draw_text(font, tex_font, following ? "Seguindo [ON]" : "Seguir Camera", 706.0f, 244.0f, 0.80f, {0.95f, 0.98f, 1.0f, 1.0f});
-
-                renderer.draw_rect(880.0f, 236.0f, 190.0f, 36.0f, {0.22f, 0.36f, 0.24f, 0.95f});
-                renderer.draw_text(font, tex_font, "Ir para Casa", 918.0f, 244.0f, 0.80f, {0.95f, 1.0f, 0.95f, 1.0f});
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 682.0f, 236.0f, 186.0f, 34.0f,
+                                   following ? "Following [ON]" : "Follow Citizen",
+                                   following ? bani::video::ButtonState::Pressed : bani::video::ButtonState::Normal, 1.0f);
+                chrome.draw_button(renderer, font_sm, tex_font_sm, 880.0f, 236.0f, 190.0f, 34.0f,
+                                   "Go to Home", bani::video::ButtonState::Normal, 1.0f);
             } else {
                 st.inspected_citizen_id = 0;
                 st.follow_citizen_id = 0;
