@@ -20,6 +20,7 @@ add_library(bani_core STATIC
     src/io/banished_save.cpp
     src/io/crs_reader.cpp
     src/asset/string_table.cpp
+    src/asset/localization.cpp
     src/asset/sound_buffer.cpp
     src/asset/image_buffer.cpp
     src/asset/sprite_sheet.cpp
@@ -35,6 +36,7 @@ target_include_directories(bani_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_library(bani_runtime STATIC
     src/audio/audio_engine.cpp
     src/video/d3d11_renderer.cpp
+    src/video/ui_chrome.cpp
 )
 target_link_libraries(bani_runtime PUBLIC bani_core d3d11 dxgi d3dcompiler xaudio2 ole32)
 
@@ -85,6 +87,12 @@ target_link_libraries(bani_tests12 PRIVATE bani_game_core bani_runtime)
 
 add_executable(bani_tests13 tests/test_milestone13.cpp)
 target_link_libraries(bani_tests13 PRIVATE bani_game_core bani_runtime)
+
+add_executable(bani_tests14 tests/test_milestone14.cpp)
+target_link_libraries(bani_tests14 PRIVATE bani_game_core bani_runtime)
+
+add_executable(bani_tests15 tests/test_milestone15.cpp)
+target_link_libraries(bani_tests15 PRIVATE bani_game_core bani_runtime)
 
 # Interactive 3D Model Showcase (Milestone 3)
 add_executable(bani_engine src/app/banished_preview.cpp)

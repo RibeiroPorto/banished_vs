@@ -69,6 +69,13 @@ bool ImageBuffer::load_from_bytes(const std::vector<uint8_t>& crs_data) {
 
         if (mip0_sz == rgba_sz) {
             pixel_format_ = PixelFormat::RGBA8_UNORM;
+            // Banished stores uncompressed 32-bit UI/icon textures as D3DFMT_A8R8G8B8 (BGRA byte order).
+            // Swizzle B <-> R so D3D11 DXGI_FORMAT_R8G8B8A8_UNORM displays exact original colors (red hearts, gold stars).
+            for (auto& mip : mips_) {
+                for (size_t i = 0; i + 3 < mip.size(); i += 4) {
+                    std::swap(mip[i + 0], mip[i + 2]);
+                }
+            }
         } else if (mip0_sz == bc1_sz) {
             pixel_format_ = PixelFormat::BC1_UNORM;
         } else if (mip0_sz == bc3_sz) {

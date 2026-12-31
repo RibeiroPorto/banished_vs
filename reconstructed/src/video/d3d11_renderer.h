@@ -65,6 +65,7 @@ public:
 
     // Initializes D3D11 with a swapchain bound to hwnd, or headless offscreen RT if hwnd == nullptr.
     bool initialize(void* hwnd, int width, int height);
+    bool resize(int width, int height);
     void shutdown();
     bool is_initialized() const;
 
@@ -209,6 +210,7 @@ public:
                    const std::string& text,
                    float x, float y, float scale = 1.0f,
                    const Color4& color = {1.0f, 1.0f, 1.0f, 1.0f});
+    static float measure_text_width(const asset::Font& font, const std::string& text, float scale = 1.0f);
     void end_frame(bool vsync = true);
 
 private:

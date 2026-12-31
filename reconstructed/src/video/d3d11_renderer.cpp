@@ -20,7 +20,7 @@ struct Vertex2D {
 };
 
 constexpr uint32_t MAX_SKIN_BONES = 64;
-constexpr UINT SHADOW_MAP_SIZE = 1024;
+constexpr UINT SHADOW_MAP_SIZE = 2048;
 constexpr size_t MAX_PARTICLE_BATCH = 256;
 
 struct alignas(16) FrameCB3D {
@@ -301,8 +301,8 @@ float SampleTerrainShadow(float4 sp) {
     if (uv.x <= 0.01f || uv.x >= 0.99f || uv.y <= 0.01f || uv.y >= 0.99f || depth <= 0.0f || depth >= 1.0f) {
         return 1.0f;
     }
-    float texel = 1.0f / 1024.0f;
-    float bias = 0.0020f;
+    float texel = 1.0f / 2048.0f;
+    float bias = 0.0014f;
     float acc = 0.0f;
     [unroll] for (int dy = -1; dy <= 1; ++dy) {
         [unroll] for (int dx = -1; dx <= 1; ++dx) {
@@ -337,16 +337,20 @@ float4 PSTerrain(PSInT i) : SV_TARGET {
     float3 snowCol = gSnow.Sample(gWrapSmp, i.uvTile).rgb;
     col = lerp(col, snowCol, snowW);
 
-    float waterDepth = saturate((-i.worldPos.z + 0.02f) * 0.90f);
-    col = lerp(col, float3(0.025f, 0.123f, 0.190f), waterDepth);
+    // Smooth riverbank mud/sand transition right near water level (z in -0.15..+0.35)
+    float bankWet = saturate(1.0f - abs(i.worldPos.z - 0.05f) * 2.6f);
+    col = lerp(col, dirtCol * float3(0.76f, 0.72f, 0.65f), bankWet * 0.62f * (1.0f - splat.a));
+
+    float waterDepth = saturate((-i.worldPos.z + 0.04f) * 0.95f);
+    col = lerp(col, float3(0.035f, 0.145f, 0.210f), waterDepth);
 
     float3 l = normalize(gSunDir.xyz);
     float ndl_raw = dot(n, l);
     float ndl = saturate(ndl_raw);
     float shadow = SampleTerrainShadow(i.shadowPos);
     float ambWrap = (3.0f - ndl_raw) * 0.5f;
-    float3 ambientColor = lerp(float3(0.32f, 0.36f, 0.42f), float3(0.46f, 0.50f, 0.56f), gEnvParams.y);
-    float3 lightColor   = lerp(float3(0.95f, 0.90f, 0.80f), float3(0.75f, 0.80f, 0.88f), gEnvParams.y);
+    float3 ambientColor = lerp(float3(0.35f, 0.39f, 0.44f), float3(0.48f, 0.52f, 0.58f), gEnvParams.y);
+    float3 lightColor   = lerp(float3(1.02f, 0.95f, 0.82f), float3(0.78f, 0.83f, 0.92f), gEnvParams.y);
 
     float3 lit = col * (ambientColor * (splat.r * ambWrap) + lightColor * (ndl * shadow));
     float fogFactor = saturate(min(i.fogAmt, gFogColor.a));
@@ -402,27 +406,35 @@ SamplerState gWrapSmp : register(s0);
 
 float4 PSWater(PSInW i) : SV_TARGET {
     float t = gEnvParams.x;
-    float2 uv1 = i.uv + float2(t * 0.040f,  t * 0.014f);
-    float2 uv2 = i.uv * 1.45f + float2(-t * 0.022f, t * 0.028f);
+    float2 wuv = i.worldPos.xy * 0.18f;
+    float2 uv1 = wuv + float2(t * 0.055f,  t * 0.022f);
+    float2 uv2 = wuv * 1.65f + float2(-t * 0.032f, t * 0.041f);
     float3 w1 = gWater.Sample(gWrapSmp, uv1).rgb;
     float3 w2 = gWater.Sample(gWrapSmp, uv2).rgb;
     float3 ripple = (w1 + w2) * 0.5f;
 
+    // Perturbed normal from dual-layer water ripples for authentic Banished wave sheen
+    float3 wn = normalize(float3((ripple.r - 0.5f) * 0.65f, (ripple.g - 0.5f) * 0.65f, 1.0f));
+    float3 sunL = normalize(gSunDir.xyz);
+    float3 viewD = normalize(float3(0.0f, -0.65f, 0.76f));
+    float3 halfV = normalize(sunL + viewD);
+    float spec = pow(saturate(dot(wn, halfV)), 28.0f) * 0.68f;
+    float ndl = saturate(dot(wn, sunL));
+
     // Sample real Banished RiverReflectTexture perturbed by animated water ripples
-    float2 refUv = i.worldPos.xy * 0.055f + (ripple.rg - 0.5f) * 0.14f + float2(t * 0.008f, -t * 0.005f);
+    float2 refUv = i.worldPos.xy * 0.065f + wn.xy * 0.18f + float2(t * 0.010f, -t * 0.006f);
     float3 reflectCol = gReflect.Sample(gWrapSmp, refUv).rgb;
 
-    float3 deepCol = lerp(float3(0.06f, 0.21f, 0.30f), float3(0.16f, 0.26f, 0.35f), gEnvParams.y);
+    float3 deepCol = lerp(float3(0.08f, 0.24f, 0.34f), float3(0.18f, 0.29f, 0.38f), gEnvParams.y);
     float shimmer = saturate(dot(ripple, float3(0.33f, 0.33f, 0.34f)));
-    float3 skyRef = lerp(reflectCol, float3(0.68f, 0.76f, 0.84f), 0.25f + 0.35f * gEnvParams.y);
-    float3 col = lerp(deepCol, skyRef, 0.38f + 0.32f * shimmer) * (0.82f + 0.30f * ripple);
+    float3 skyRef = lerp(reflectCol, float3(0.72f, 0.80f, 0.88f), 0.28f + 0.34f * gEnvParams.y);
+    float3 col = lerp(deepCol, skyRef, 0.36f + 0.34f * shimmer) * (0.78f + 0.32f * ndl);
 
-    // Subtle sun specular sparkle on wave crests
-    float sparkle = pow(saturate(shimmer), 6.0f) * 0.35f;
-    col += float3(1.0f, 0.95f, 0.82f) * sparkle;
+    // Sun specular glints + subtle foam crest highlights
+    col += float3(1.0f, 0.96f, 0.84f) * (spec + pow(shimmer, 5.0f) * 0.18f);
 
     float fogFactor = saturate(min(i.fogAmt, gFogColor.a));
-    return float4(lerp(col, gFogColor.rgb, fogFactor), 0.74f);
+    return float4(lerp(col, gFogColor.rgb, fogFactor), 0.78f);
 }
 )HLSL";
 
@@ -1012,6 +1024,45 @@ bool D3D11Renderer::initialize(void* hwnd, int width, int height) {
     if (FAILED(hr)) { shutdown(); return false; }
 
     create_solid_texture(255, 255, 255, 255, impl_->white_fallback);
+    return true;
+}
+
+bool D3D11Renderer::resize(int width, int height) {
+    if (!impl_ || !impl_->device || !impl_->swapchain || width < 64 || height < 64) return false;
+    if (width == impl_->width && height == impl_->height) return true;
+
+    impl_->ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    safe_release(impl_->rtv);
+    safe_release(impl_->dsv);
+    safe_release(impl_->depth_tex);
+
+    HRESULT hr = impl_->swapchain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height),
+                                                 DXGI_FORMAT_UNKNOWN, 0);
+    if (FAILED(hr)) return false;
+
+    ID3D11Texture2D* backbuf = nullptr;
+    hr = impl_->swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backbuf));
+    if (FAILED(hr)) return false;
+    hr = impl_->device->CreateRenderTargetView(backbuf, nullptr, &impl_->rtv);
+    backbuf->Release();
+    if (FAILED(hr)) return false;
+
+    D3D11_TEXTURE2D_DESC dtd{};
+    dtd.Width = static_cast<UINT>(width);
+    dtd.Height = static_cast<UINT>(height);
+    dtd.MipLevels = 1;
+    dtd.ArraySize = 1;
+    dtd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dtd.SampleDesc.Count = 1;
+    dtd.Usage = D3D11_USAGE_DEFAULT;
+    dtd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    hr = impl_->device->CreateTexture2D(&dtd, nullptr, &impl_->depth_tex);
+    if (FAILED(hr)) return false;
+    hr = impl_->device->CreateDepthStencilView(impl_->depth_tex, nullptr, &impl_->dsv);
+    if (FAILED(hr)) return false;
+
+    impl_->width = width;
+    impl_->height = height;
     return true;
 }
 
@@ -1830,17 +1881,42 @@ void D3D11Renderer::draw_sprite_sized(const GpuTexture& sheet_tex,
     draw_quad(sheet_tex, x, y, w, h, sprite.u0, sprite.v0, sprite.u1, sprite.v1, tint);
 }
 
+float D3D11Renderer::measure_text_width(const asset::Font& font, const std::string& text, float scale) {
+    float cx = 0.0f;
+    float max_w = 0.0f;
+    for (unsigned char ch : text) {
+        if (ch == '\n') {
+            if (cx > max_w) max_w = cx;
+            cx = 0.0f;
+            continue;
+        }
+        if (ch == ' ') {
+            cx += static_cast<float>(font.space_width()) * scale;
+            continue;
+        }
+        const int32_t idx = font.glyph_index(ch);
+        if (idx < 0) continue;
+        const auto& gm = font.metrics()[static_cast<size_t>(idx)];
+        cx += static_cast<float>(gm.bearing_left + gm.advance + gm.bearing_right) * scale;
+    }
+    return (cx > max_w) ? cx : max_w;
+}
+
 void D3D11Renderer::draw_text(const asset::Font& font,
                               const GpuTexture& font_tex,
                               const std::string& text,
                               float x, float y, float scale,
                               const Color4& color) {
+    // Banished Font_resource.crs stores y_offset relative to the typographic baseline (Y-up):
+    //   'A' has height=15, y_offset=0  -> sits on baseline (top = baseline - 15)
+    //   'g' has height=17, y_offset=-5 -> descends 5px below baseline (top = baseline - 12)
+    const float ascent = static_cast<float>(font.font_size()) * 0.78f;
     float cx = x;
-    float cy = y;
+    float baseline = y + ascent * scale;
     for (unsigned char ch : text) {
         if (ch == '\n') {
             cx = x;
-            cy += static_cast<float>(font.line_height()) * scale;
+            baseline += static_cast<float>(font.line_height()) * scale;
             continue;
         }
         if (ch == ' ') {
@@ -1854,8 +1930,9 @@ void D3D11Renderer::draw_text(const asset::Font& font,
         const auto& gm = font.metrics()[static_cast<size_t>(idx)];
 
         cx += static_cast<float>(gm.bearing_left) * scale;
+        const float gy = baseline - static_cast<float>(sp.height + gm.y_offset) * scale;
         draw_quad(font_tex,
-                  cx, cy + static_cast<float>(gm.y_offset) * scale,
+                  std::floor(cx + 0.5f), std::floor(gy + 0.5f),
                   static_cast<float>(sp.width) * scale,
                   static_cast<float>(sp.height) * scale,
                   sp.u0, sp.v0, sp.u1, sp.v1, color);

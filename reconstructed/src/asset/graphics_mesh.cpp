@@ -246,24 +246,22 @@ void GraphicsMesh::compute_skin_matrices(const std::vector<BoneTransform>& anim_
     out_skin_mats.assign(n, math::Mat4::identity());
     if (n == 0) return;
 
-    std::vector<math::Mat4> bind_world(n, math::Mat4::identity());
     std::vector<math::Mat4> anim_world(n, math::Mat4::identity());
 
     for (size_t i = 0; i < n; ++i) {
         const auto& nd = nodes_[i];
-        const math::Mat4 bind_local = math::Mat4::from_quat_translation(nd.q1, nd.t1);
         const math::Mat4 anim_local = (i < anim_pose.size())
             ? math::Mat4::from_quat_translation(anim_pose[i].q, anim_pose[i].pos)
-            : bind_local;
+            : math::Mat4::from_quat_translation(nd.q1, nd.t1);
 
         if (nd.parent >= 0 && static_cast<size_t>(nd.parent) < i) {
-            bind_world[i] = math::Mat4::multiply(bind_local, bind_world[static_cast<size_t>(nd.parent)]);
             anim_world[i] = math::Mat4::multiply(anim_local, anim_world[static_cast<size_t>(nd.parent)]);
         } else {
-            bind_world[i] = bind_local;
             anim_world[i] = anim_local;
         }
-        const math::Mat4 inv_bind = math::Mat4::invert_rigid(bind_world[i]);
+        // Banished GraphicsMesh stores the precomputed inverse bind pose in (nd.q2, nd.t2),
+        // which maps raw Y-up mesh vertices into bone-local space before applying anim_world[i] (Z-up).
+        const math::Mat4 inv_bind = math::Mat4::from_quat_translation(nd.q2, nd.t2);
         out_skin_mats[i] = math::Mat4::multiply(inv_bind, anim_world[i]);
     }
 }

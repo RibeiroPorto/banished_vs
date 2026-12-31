@@ -85,7 +85,7 @@ struct Mat4 {
         return r;
     }
 
-    // Builds row-vector rigid transform from quaternion (x,y,z,w) and translation t.
+    // Builds row-vector rigid transform matching Banished's Quaternion-to-Matrix convention (p' = p * M).
     static Mat4 from_quat_translation(const float q[4], const Vec3& t) {
         const float x = q[0], y = q[1], z = q[2], w = q[3];
         const float xx = x * x, yy = y * y, zz = z * z;
@@ -94,15 +94,15 @@ struct Mat4 {
 
         Mat4 r = identity();
         r.m[0][0] = 1.0f - 2.0f * (yy + zz);
-        r.m[0][1] = 2.0f * (xy + wz);
-        r.m[0][2] = 2.0f * (xz - wy);
+        r.m[0][1] = 2.0f * (xy - wz);
+        r.m[0][2] = 2.0f * (xz + wy);
 
-        r.m[1][0] = 2.0f * (xy - wz);
+        r.m[1][0] = 2.0f * (xy + wz);
         r.m[1][1] = 1.0f - 2.0f * (xx + zz);
-        r.m[1][2] = 2.0f * (yz + wx);
+        r.m[1][2] = 2.0f * (yz - wx);
 
-        r.m[2][0] = 2.0f * (xz + wy);
-        r.m[2][1] = 2.0f * (yz - wx);
+        r.m[2][0] = 2.0f * (xz - wy);
+        r.m[2][1] = 2.0f * (yz + wx);
         r.m[2][2] = 1.0f - 2.0f * (xx + yy);
 
         r.m[3][0] = t.x;
