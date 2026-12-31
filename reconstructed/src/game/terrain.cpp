@@ -90,6 +90,18 @@ void Terrain::generate(int width, int height, uint32_t seed, TerrainStyle style)
                 h = bed * (1.0f - smooth) + h * smooth;
             }
 
+            // Natural Banished Lakes on Small/Medium/Large maps (width >= 200)
+            if (width >= 200) {
+                const float lx = cx + static_cast<float>(width) * 0.22f;
+                const float ly = cy + static_cast<float>(height) * 0.20f;
+                const float dl = std::sqrt((fx - lx) * (fx - lx) + (fy - ly) * (fy - ly));
+                if (dl < 16.0f) {
+                    const float t = std::clamp((dl - 10.0f) / 6.0f, 0.0f, 1.0f);
+                    const float sm = t * t * (3.0f - 2.0f * t);
+                    h = -1.2f * (1.0f - sm) + h * sm;
+                }
+            }
+
             heights_[static_cast<size_t>(vy) * static_cast<size_t>(width + 1) + static_cast<size_t>(vx)] = h;
         }
     }
@@ -259,19 +271,23 @@ void Terrain::build_water_mesh(std::vector<asset::Vertex3D>& out_verts,
 }
 
 void Terrain::build_splat_rgba(std::vector<uint8_t>& out_rgba, int& out_w, int& out_h) const {
-    out_w = width_ * 2;
-    out_h = height_ * 2;
+    // Cap splat map at 512x512 so Large 512x512 maps stay fast & low-VRAM while 96x96 keeps 192x192!
+    out_w = std::min(512, width_ * 2);
+    out_h = std::min(512, height_ * 2);
     out_rgba.assign(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4, 0);
 
     auto to_u8 = [](float v) -> uint8_t {
         return static_cast<uint8_t>(std::clamp(v * 255.0f, 0.0f, 255.0f));
     };
 
+    const float scale_x = static_cast<float>(width_) / static_cast<float>(out_w);
+    const float scale_y = static_cast<float>(height_) / static_cast<float>(out_h);
+
     for (int py = 0; py < out_h; ++py) {
-        const float wy = (static_cast<float>(py) + 0.5f) * 0.5f;
+        const float wy = (static_cast<float>(py) + 0.5f) * scale_y;
         const int ty = std::clamp(static_cast<int>(wy), 0, height_ - 1);
         for (int px = 0; px < out_w; ++px) {
-            const float wx = (static_cast<float>(px) + 0.5f) * 0.5f;
+            const float wx = (static_cast<float>(px) + 0.5f) * scale_x;
             const int tx = std::clamp(static_cast<int>(wx), 0, width_ - 1);
 
             const float h = height_at_world(wx, wy);

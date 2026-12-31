@@ -35,7 +35,8 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
   - Mapa dinâmico de *splatting* `192×192` (`R=AO`, `G=Rocha`, `B=Terra`, `A=Estrada`), projeção **tri-planar** de rochas em encostas, estradas visíveis (`RoadTileTexture`), neve `N.z^4` e absorção submersa `(0.025, 0.123, 0.190)`.
   - **8 TiledDecals Reais** (`Terrain\TiledDecals\*Texture`) projetados sobre o relevo sob `CropField`, `Orchard`, `Pasture`, `StorageYard`, fundações (`BuildingFootprint1/7`), seleção (`SelectArea`) e limpeza (`ClearArea`), além de **anéis 3D de raio de influência** e **visualizador de rotas de cidadãos (`U`)**.
   - Água translúcida com fluxo duplo de UVs (`RiverWaterTexture`) e reflexos (`RiverReflectTexture`).
-- **Partículas 3D Billboard, Clima & Outono**: fumaça de chaminés (`ChimneySmokeTexture`), chamas aditivas de incêndios, funil 3D de tornado, folhagem dourada no outono e tempestades de chuva dinâmicas na primavera/outono.
+- **Escala Real (`256/384/512`), Frustum Culling, Multi-LOD & Clima 3D**: suporte a mapas *Quick* (`96×96`), *Small* (`256×256`), *Medium* (`384×384`) e *Large* (`512×512`) com lagos naturais, *splatting* limitado a `512×512`, **Frustum Culling 3D de 6 planos** (`math::Frustum`), seleção automática de **LOD0/LOD1/LOD2**, **Cúpula de Céu (`Models\Sky\SkyMesh`)**, partículas 3D reais de **Chuva (`Environment\RainTexture`)**, **Neve (`Environment\SnowTexture`)** e **Fumaça Industrial (`IronSmokeTexture`)**, escurecimento por dano em incêndios (`DamageTexture`) e temperatura real em `°C`/`°F` segundo `Game\Climate\Mild/Fair/Harsh` (`0.1 / 0.4 / 0.6`).
+- **Partículas 3D Billboard, Clima & Outono**: fumaça de chaminés (`ChimneySmokeTexture`), chamas aditivas de incêndios, funil 3D de tornado, folhagem dourada no outono e tempestades dinâmicas.
 - **Ícones de Status 3D Flutuantes (`StatusIcons\*`)**: projeção 3D→2D dos 16 ícones oficiais de edifícios (`WorkersUnavailable`, `WorkDisabled`, `LimitProduction`, `BuildingNoFuel`, `BuildingNoFood`, `BuildPaused`) e 12 ícones de cidadãos (`CitizenDisease`, `CitizenCold`, `CitizenFood`, `CitizenHome`, `CitizenTool`).
 - **Cursores Nativos Win32**: 5 cursores convertidos diretamente de `Cursor\Arrow`, `Place`, `Move`, `Query` e `Hand_resource.crs`.
 - **Áudio XAudio2 Completo**: mistura por canais (`Master`, `Music`, `Sfx`, `Ambient`), **playlist dinâmica com todas as 16 músicas sazonais/de evento** (`Audio\Music\*`), **9 SFX de UI** (`Audio\UI\*`), **24 SFX posicionais 3D de ferramentas** (`AxeChop`, `Hammer`, `PickAxe`, `Saw`, `Hoe`, `Anvil` × 4 variações), **12 SFX posicionais 3D de animais** (`Cow`, `Sheep`, `Chicken` × 4 variações) e **6 loops ambientais espaciais 3D** (`River`, `Wind`, `Crowd`, `Rain`, `Fire`, `Tornado`).
@@ -46,7 +47,7 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
 - **Biodiversidade & Economia em Tiers**: **todas as 8 lavouras 3D** (`Wheat`, `Corn`, `Bean`, `Cabbage`, `Pepper`, `Potato`, `Pumpkin`, `Squash`), **todos os 8 pomares 3D** (`Apple`, `Cherry`, `Chestnut`, `Peach`, `Pear`, `Pecan`, `Plum`, `Walnut`), **5 coletáveis da floresta** (`Blueberry`, `Herb`, `Mushroom`, `Onion`, `Root`), florestas mistas (`Oak`, `Birch01..04`, `Pine01..04`), **dieta balanceada em 4 grupos** (*Protein*, *Grain*, *Vegetable*, *Fruit*), ferramentas **`IronTool` vs `SteelTool` (2× durabilidade)**, **3 tiers de casaco** (`Leather`, `Wool`, `WarmCoat`), e **minas/pedreiras finitas** (`400`/`300`) com suporte ao mod `unlimited.pkm`.
 - **20 Profissões Atribuíveis (`F2` em 2 colunas)** com ícones originais da `SpriteSheet`, pathfinding A* com bônus em estradas de terra/pedra e pontes, e ciclos sazonais completos (12 meses/estações).
 - **Sistemas Completos**: famílias, nascimentos, envelhecimento/mortalidade e sepultamento no `Cemetery`; **Nômades na Prefeitura (`TownHall`)**; demolição com reembolso de 50% e pausa individual de produção; limites de estoque (`ResourceLimits`) e economia completa (`Coal`, `Leather`, `Ale`, `Tavern`, `Market`, `HunterLodge`, `IronMine`, `Quarry`, `Orchard`, `Hostel`); educação (`SchoolHouse`, +50% produtividade); saúde/doenças (`Herbalist` + `Hospital`); comércio fluvial (`TradingPost` + barco 3D + janela `K`); desastres (`Fire` + `Well` + `Tornado` 3D); e animações específicas por tarefa (`Work`, `Chop`, `Build`, `Walk`).
-- **Interface Clássica Expandida**: **Dock expansível em 7 categorias** (`Housing`, `Transport`, `Storage`, `Services`, `Food`, `Resources`, `Remove`) + 8 botões utilitários, **Inspetor Flutuante de Edifícios** (Pausar/Retomar, Variante/Nômades/Comércio, Demolir), **Minimapa 2D Clicável (`G`)** na GPU, **Histórico de Eventos (`L`)**, **Diálogo de Novo Jogo (`N`)** com Seed/Terreno (*Valleys*/*Mountains*)/Clima/Dificuldade, e **Menu Principal (`Esc`)** com mods `.pkm` e navegador `.sav` com miniaturas `172×128`.
+- **Interface Clássica Completa & Meta-Jogo**: **Dock expansível em 7 categorias**, **Prefeitura (`TownHall`, `B`) em 5 abas** (*Overview*, *Inventory*, *Production* produzido vs usado, *Graphs* histórico de 1–100 anos e *Buildings/Nomads*), **Limites de Produção editáveis (`I`)**, **Menu de Opções (`O`)** (volumes por canal, `°C`/`°F`, Sombras PCF, **Auto-Save periódico** e **4 Tutoriais guiados**), **Galeria das 36 Conquistas oficiais (`V`)** lidas de `StringTable_achievement.crs`, **Enciclopédia/Ajuda (`F1`)**, **Inspetor Flutuante de Edifícios e Cidadãos (`Follow`)**, **Minimapa 2D Clicável (`G`)**, **Event Log (`L`)**, **Diálogo de Novo Jogo (`N`)** e **Menu Principal (`Esc`)**.
 
 ---
 
@@ -78,7 +79,7 @@ Reconstrução *clean-room* em **C++17** do motor gráfico, subsistema de áudio
     │   ├── audio/             # AudioEngine (XAudio2 xWMA)
     │   ├── game/              # Terrain, Pathfinder (A*), VillageSimulation
     │   └── app/               # banished_game.cpp (jogo jogável) e banished_preview.cpp (galeria 3D)
-    └── tests/                 # 10 suítes de testes automatizados (test_milestone1..10.cpp)
+    └── tests/                 # 12 suítes de testes automatizados (test_milestone1..12.cpp)
 ```
 
 ---
@@ -109,7 +110,7 @@ cmake --build reconstructed/build
 
 ## Suítes de Testes Automatizados
 
-O projeto possui **10 suítes de verificação** (`bani_tests` até `bani_tests10`) mais *smoke tests* GPU *headless*:
+O projeto possui **12 suítes de verificação** (`bani_tests` até `bani_tests12`) mais *smoke tests* GPU *headless*:
 - **Milestone 1 (`bani_tests`)**: `.pkg`, LZF, `StringTable`, xWMA/música, `ImageBuffer`, 216 `.crs`.
 - **Milestone 2 (`bani_tests2`)**: `SpriteSheet`, `Font`, D3D11 2D + XAudio2.
 - **Milestone 3 (`bani_tests3`)**: **251/251 malhas 3D**, UV/AO, `OakTree` billboard, `RoofSnow`, Shadow Map PCF, `RiverReflectTexture` cubemap, partículas 3D.
@@ -120,6 +121,8 @@ O projeto possui **10 suítes de verificação** (`bani_tests` até `bani_tests1
 - **Milestone 8 (`bani_tests8`)**: áudio completo da Fase 3 (16 músicas, 9 SFX de UI, 24 SFX de ferramentas, 12 SFX de animais, 3 loops ambientais espaciais no XAudio2), `StatusIcons` (`16+12` sprites), 8 `TiledDecals`, projeção `world_to_screen` e renderização GPU `draw_world_tris`.
 - **Milestone 9 (`bani_tests9`)**: 40 novas malhas 3D da Fase 4 (8 lavouras, 8 pomares, 5 coletáveis, `Birch01..04`, `Pine01..04`, 6 cercas/portões, 4 lápides, `StorageCart`) + `TreeAnims`, início Hard com `StorageCart`, *drag-to-resize* (`9×7` lavoura, `8×6` pomar, `3×3` estoque), upgrade `WoodHouse→StoneHouse`, dieta `4/4` e minas finitas/ilimitadas.
 - **Milestone 10 (`bani_tests10`)**: 13 novas malhas 3D da Fase 5 (`Tunnel` + 8 ferramentas + 2 `Barrow`), texturas de Nômades e `CropDisease`, 22 matrizes de ossos animadas, escavação de túnel + rota A*, *Seed Merchant* com Auto-Compra, estoque local em casas, pragas e demolição por construtores.
+- **Milestone 11 (`bani_tests11`)**: Fase 6 — 36 Conquistas oficiais (`StringTable_achievement.crs`), 4 Tutoriais guiados, histórico anual `TownHall` (1–100 anos) + `YearlyFlow`, `ResourceLimits` editáveis, `Game\Help\*` e `AutoSave.sav`.
+- **Milestone 12 (`bani_tests12`)**: Fase 7 — mapas em escala real `512×512` com lagos e *splat* `512×512`, `math::Frustum` 6 planos, Multi-LOD, clima `°C/°F` (`0.1/0.4/0.6`), `SkyMesh`, chuva/neve 3D (`Environment\*`), `IronSmoke` e `DamageTexture`.
 
 ---
 

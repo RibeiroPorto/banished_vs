@@ -35,7 +35,12 @@ Os controles abaixo replicam os mapeamentos oficiais de `Dialog\StringTable_game
 | **`G`** | Abrir / Fechar **Minimapa 2D Clicável** no canto superior direito |
 | **`L`** | Abrir / Fechar **Histórico de Eventos** (`Event Log`) |
 | **`U`** | Ativar / Desativar **Visualizador de Rotas dos Cidadãos** (`UtilityPath`) |
-| **`N`** | Abrir / Fechar **Diálogo de Novo Jogo** (Seed, *Valleys*/*Mountains*, Clima, Dificuldade) |
+| **`B`** | Abrir / Fechar **Prefeitura (`TownHall`) em 5 Abas** (*Overview*, *Inventory*, *Production*, *Graphs 1–100a*, *Buildings/Nomads*) |
+| **`I`** | Abrir / Fechar **Limites de Produção (`UtilityLimits`)** editáveis |
+| **`O`** | Abrir / Fechar **Menu de Opções** (volumes, `°C/°F`, Sombras PCF, Auto-Save, 4 Tutoriais) |
+| **`V`** | Abrir / Fechar **Galeria das 36 Conquistas Oficiais** (`Achievement`) |
+| **`F1`** | Abrir / Fechar **Enciclopédia & Ajuda** (`Game\Help\*`) |
+| **`N`** | Abrir / Fechar **Diálogo de Novo Jogo** (Seed, *Valleys*/*Mountains*, Tamanho `96/256/384/512`, Clima, Dificuldade) |
 | **`F10` / `F11`** (ou `F5` / `F9`) | Salvar / Carregar rapidamente em `.sav` v2 |
 | **`M`** | Alternar música de fundo |
 | **`Esc`** | Cancelar ferramenta, fechar janelas ou abrir **Menu Principal (Novo Jogo, Mods `.pkm`, Saves `.sav` e Desastres)** |

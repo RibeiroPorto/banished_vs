@@ -32,12 +32,20 @@ namespace {
 struct RenderModel {
     bani::asset::GraphicsMesh raw_mesh;
     bani::video::GpuMesh mesh;
+    std::array<bani::video::GpuMesh, 3> lod_meshes{};
+    size_t lod_count = 0;
     bani::video::GpuTexture diffuse;
     bani::video::GpuTexture ao;
     bool has_billboards = false;
     bool is_skinned = false;
     bool has_roof_snow = false;
     bool loaded = false;
+
+    const bani::video::GpuMesh& select_lod(float dist_sq) const {
+        if (lod_count >= 3 && dist_sq > 54.0f * 54.0f && lod_meshes[2].valid()) return lod_meshes[2];
+        if (lod_count >= 2 && dist_sq > 28.0f * 28.0f && lod_meshes[1].valid()) return lod_meshes[1];
+        return mesh;
+    }
 };
 
 bool load_render_model(const bani::io::VirtualFS& vfs,
@@ -47,6 +55,10 @@ bool load_render_model(const bani::io::VirtualFS& vfs,
     if (mesh_path.empty()) return false;
     if (!out.raw_mesh.load(vfs, mesh_path)) return false;
     if (!renderer.create_mesh(out.raw_mesh, out.mesh, 0)) return false;
+    out.lod_count = std::min<size_t>(3, out.raw_mesh.lods().size());
+    for (size_t li = 1; li < out.lod_count; ++li) {
+        renderer.create_mesh(out.raw_mesh, out.lod_meshes[li], li);
+    }
 
     if (!out.raw_mesh.lods().empty()) {
         out.has_billboards = out.raw_mesh.lods()[0].has_billboards;
@@ -106,7 +118,8 @@ enum class ToolbarAction : uint8_t {
     ToggleMinimap = 9,
     ToggleEventLog = 10,
     TogglePaths = 11,
-    ToggleMenu = 12,
+    ToggleLimits = 12,
+    ToggleMenu = 13,
 };
 
 struct SaveListItem {
@@ -280,6 +293,17 @@ struct GameUIState {
     bool show_minimap = true;
     bool show_event_log = false;
     bool show_paths = false;
+    bool show_townhall = false;
+    int townhall_tab = 0; // 0=Overview, 1=Inventory, 2=Production, 3=Graphs, 4=Buildings/Nomads
+    bool show_limits = false;
+    bool show_options = false;
+    bool show_achievements = false;
+    bool show_help = false;
+    bool use_fahrenheit = false;
+    bool shadows_enabled = true;
+    int autosave_interval_min = 5; // 0=Off, 5, 10, 15
+    float autosave_timer = 0.0f;
+    std::vector<std::string> help_topics;
     bani::game::HarvestFilter harvest_filter = bani::game::HarvestFilter::All;
     uint32_t inspected_building_id = 0;
     uint32_t inspected_citizen_id = 0;
@@ -415,6 +439,9 @@ void trigger_toolbar_button(GameUIState& st, const ToolbarButton& btn, bool righ
             st.show_paths = !st.show_paths;
             set_banner(st, st.show_paths ? "Visualizador de Rotas (U) ATIVADO" : "Visualizador de Rotas (U) desativado");
             break;
+        case ToolbarAction::ToggleLimits:
+            st.show_limits = !st.show_limits;
+            break;
         case ToolbarAction::ToggleMenu:
             st.show_menu = !st.show_menu;
             if (st.show_menu) st.request_rescan_saves = true;
@@ -436,15 +463,18 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
             return true;
         }
         if (my >= 246 && my <= 282 && mx >= 540 && mx <= 880) {
-            st.new_game_cfg.climate = (st.new_game_cfg.climate + 1) % 3;
+            static constexpr int SIZES[4] = {96, 256, 384, 512};
+            int next_sz = 96;
+            for (int i = 0; i < 4; ++i) if (st.new_game_cfg.map_size == SIZES[i]) { next_sz = SIZES[(i + 1) % 4]; break; }
+            st.new_game_cfg.map_size = next_sz;
             return true;
         }
         if (my >= 292 && my <= 328 && mx >= 540 && mx <= 880) {
-            st.new_game_cfg.difficulty = (st.new_game_cfg.difficulty + 1) % 3;
+            st.new_game_cfg.climate = (st.new_game_cfg.climate + 1) % 3;
             return true;
         }
         if (my >= 338 && my <= 374 && mx >= 540 && mx <= 880) {
-            st.new_game_cfg.disasters = !st.new_game_cfg.disasters;
+            st.new_game_cfg.difficulty = (st.new_game_cfg.difficulty + 1) % 3;
             return true;
         }
         if (my >= 384 && my <= 420 && mx >= 540 && mx <= 880) {
@@ -482,6 +512,69 @@ bool handle_overlay_click(GameUIState& st, int mx, int my) {
                 return true;
             }
         }
+    }
+
+    // 0d. Phase 6 Dialogs: TownHall 5-Tabs (B), Resource Limits (I), Options (O), Achievements (V), Help (F1)
+    if (st.show_townhall && mx >= 200 && mx <= 1080 && my >= 86 && my <= 566) {
+        if (mx >= 1044 && mx <= 1072 && my >= 94 && my <= 122) { st.show_townhall = false; return true; }
+        if (my >= 130 && my <= 162 && mx >= 216 && mx <= 1064) {
+            st.townhall_tab = std::clamp((mx - 216) / 168, 0, 4);
+            if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+            return true;
+        }
+        if (st.townhall_tab == 4 && st.sim && my >= 506 && my <= 544) {
+            if (mx >= 220 && mx <= 400) { st.sim->accept_nomads(); return true; }
+            if (mx >= 420 && mx <= 600) { st.sim->deny_nomads(); return true; }
+        }
+        return true;
+    }
+    if (st.show_limits && st.sim && mx >= 360 && mx <= 920 && my >= 100 && my <= 510) {
+        if (mx >= 884 && mx <= 912 && my >= 108 && my <= 136) { st.show_limits = false; return true; }
+        if (my >= 152 && my < 472) {
+            const int row = (my - 152) / 32;
+            auto& L = st.sim->limits();
+            int* ptrs[10] = {&L.food, &L.logs, &L.stone, &L.iron, &L.coal, &L.firewood, &L.tools, &L.coats, &L.herbs, &L.ale};
+            const int step = (row <= 5) ? 50 : 10;
+            if (row >= 0 && row < 10) {
+                if (mx >= 770 && mx <= 812) { *ptrs[row] = std::max(0, *ptrs[row] - step); if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.5f); return true; }
+                if (mx >= 824 && mx <= 866) { *ptrs[row] += step; if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.5f); return true; }
+            }
+        }
+        return true;
+    }
+    if (st.show_options && mx >= 320 && mx <= 960 && my >= 100 && my <= 530) {
+        if (mx >= 924 && mx <= 952 && my >= 108 && my <= 136) { st.show_options = false; return true; }
+        if (st.audio && st.sfx_click) st.audio->play_ui(*st.sfx_click, 0.55f);
+        auto cycle_vol = [&](bani::audio::AudioChannel ch) {
+            if (!st.audio) return;
+            float v = st.audio->channel_volume(ch) + 0.25f;
+            if (v > 1.05f) v = 0.0f;
+            st.audio->set_channel_volume(ch, v);
+        };
+        if (mx >= 560 && mx <= 920) {
+            if (my >= 156 && my <= 188) { cycle_vol(bani::audio::AudioChannel::Master); return true; }
+            if (my >= 198 && my <= 230) { cycle_vol(bani::audio::AudioChannel::Music); return true; }
+            if (my >= 240 && my <= 272) { cycle_vol(bani::audio::AudioChannel::Sfx); return true; }
+            if (my >= 282 && my <= 314) { cycle_vol(bani::audio::AudioChannel::Ambient); return true; }
+            if (my >= 324 && my <= 356) { st.use_fahrenheit = !st.use_fahrenheit; return true; }
+            if (my >= 366 && my <= 398) { st.shadows_enabled = !st.shadows_enabled; return true; }
+            if (my >= 408 && my <= 440) { st.autosave_interval_min = (st.autosave_interval_min + 5) % 20; return true; }
+        }
+        if (my >= 464 && my <= 502 && st.sim) {
+            const int sc = std::clamp((mx - 340) / 150, 0, 3);
+            st.sim->start_tutorial(sc);
+            st.show_options = false;
+            return true;
+        }
+        return true;
+    }
+    if (st.show_achievements && mx >= 200 && mx <= 1080 && my >= 86 && my <= 580) {
+        if (mx >= 1044 && mx <= 1072 && my >= 94 && my <= 122) st.show_achievements = false;
+        return true;
+    }
+    if (st.show_help && mx >= 220 && mx <= 1060 && my >= 86 && my <= 560) {
+        if (mx >= 1024 && mx <= 1052 && my >= 94 && my <= 122) st.show_help = false;
+        return true;
     }
 
     // 1. Pause / Mods & Savegames Menu (x=130..1150, y=88..616)
@@ -1086,6 +1179,11 @@ LRESULT CALLBACK GameWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 set_banner(*st, st->show_paths ? "Visualizador de Rotas (U) ATIVADO" : "Visualizador de Rotas (U) desativado");
                 return 0;
             }
+            if (wp == 'B') { st->show_townhall = !st->show_townhall; return 0; }
+            if (wp == 'I') { st->show_limits = !st->show_limits; return 0; }
+            if (wp == 'O') { st->show_options = !st->show_options; return 0; }
+            if (wp == 'V') { st->show_achievements = !st->show_achievements; return 0; }
+            if (wp == VK_F1) { st->show_help = !st->show_help; return 0; }
             // Camera Bookmarks (Ctrl+1..5 save, Shift+1..5 recall) matching StringTable_gameKeys Camera0..4
             if (wp >= '1' && wp <= '5') {
                 const int slot = static_cast<int>(wp - '1');
@@ -1243,7 +1341,8 @@ int main(int argc, char** argv) {
 
     // Load Banished UI, StatusIcons, TiledDecals, strings, animations, and full Phase 3 audio
     bani::asset::ImageBuffer ui_img, font_img, bicon_img, cicon_img;
-    bani::asset::ImageBuffer grass_img, dirt_img, snow_img, rock_img, road_img, water_img, reflect_img, smoke_img, crop_dis_img;
+    bani::asset::ImageBuffer grass_img, dirt_img, snow_img, rock_img, road_img, water_img, reflect_img, smoke_img, iron_smoke_img, crop_dis_img;
+    bani::asset::ImageBuffer rain3d_img, snow3d_img, lake_img, damage_img;
     bani::asset::ImageBuffer nomad_m_img, nomad_f_img;
     bani::asset::ImageBuffer dec_crop_img, dec_orch_img, dec_past_img, dec_yard_img, dec_fp1_img, dec_fp7_img, dec_sel_img, dec_clr_img;
     bani::asset::SpriteSheet ui_sheet, bicon_sheet, cicon_sheet;
@@ -1279,6 +1378,11 @@ int main(int argc, char** argv) {
     water_img.load(vfs, "Terrain\\RiverWaterTexture_resource.crs");
     reflect_img.load(vfs, "Terrain\\RiverReflectTexture_resource.crs");
     smoke_img.load(vfs, "ParticleSystems\\ChimneySmoke\\ChimneySmokeTexture_resource.crs");
+    iron_smoke_img.load(vfs, "ParticleSystems\\IronSmoke\\IronSmokeTexture_resource.crs");
+    rain3d_img.load(vfs, "Environment\\RainTexture_resource.crs");
+    snow3d_img.load(vfs, "Environment\\SnowTexture_resource.crs");
+    lake_img.load(vfs, "Terrain\\LakeWaterTexture_resource.crs");
+    damage_img.load(vfs, "Models\\Buildings\\DamageTexture_resource.crs");
     crop_dis_img.load(vfs, "ParticleSystems\\CropDisease\\CropDiseaseTexture_resource.crs");
     nomad_m_img.load(vfs, "Models\\Citizen\\MaterialInstance\\MaleNomadTexture_resource.crs");
     nomad_f_img.load(vfs, "Models\\Citizen\\MaterialInstance\\FemaleNomadTexture_resource.crs");
@@ -1367,12 +1471,15 @@ int main(int argc, char** argv) {
         return 3;
     }
 
-    bani::video::GpuTexture tex_ui, tex_font, tex_bicon, tex_cicon, tex_grass, tex_dirt, tex_snow, tex_rock, tex_road, tex_water, tex_reflect, tex_smoke, tex_crop_dis, tex_nomad_m, tex_nomad_f, tex_splat, tex_minimap;
+    bani::video::GpuTexture tex_ui, tex_font, tex_bicon, tex_cicon, tex_grass, tex_dirt, tex_snow, tex_rock, tex_road, tex_water, tex_reflect, tex_smoke, tex_iron_smoke, tex_rain3d, tex_snow3d, tex_crop_dis, tex_nomad_m, tex_nomad_f, tex_splat, tex_minimap;
     bani::video::GpuTexture tex_dec_crop, tex_dec_orch, tex_dec_past, tex_dec_yard, tex_dec_fp1, tex_dec_fp7, tex_dec_sel, tex_dec_clr;
     renderer.create_texture(ui_img, tex_ui);
     renderer.create_texture(font_img, tex_font);
     renderer.create_texture(bicon_img, tex_bicon);
     renderer.create_texture(cicon_img, tex_cicon);
+    if (!renderer.create_texture(iron_smoke_img, tex_iron_smoke)) renderer.create_solid_texture(60, 58, 56, 180, tex_iron_smoke);
+    if (!renderer.create_texture(rain3d_img, tex_rain3d)) renderer.create_solid_texture(180, 210, 250, 140, tex_rain3d);
+    if (!renderer.create_texture(snow3d_img, tex_snow3d)) renderer.create_solid_texture(245, 250, 255, 210, tex_snow3d);
     if (!renderer.create_texture(crop_dis_img, tex_crop_dis)) renderer.create_solid_texture(120, 175, 45, 200, tex_crop_dis);
     renderer.create_texture(nomad_m_img, tex_nomad_m);
     renderer.create_texture(nomad_f_img, tex_nomad_f);
@@ -1397,6 +1504,7 @@ int main(int argc, char** argv) {
 
     bani::game::VillageSimulation sim;
     const int applied_templates = sim.apply_templates(vfs);
+    const int loaded_achievements = sim.load_achievements(vfs);
     for (const auto& em : enabled_mods) {
         if (em.filename.find("unlimited") != std::string::npos || em.filename.find("Unlimited") != std::string::npos) {
             sim.set_unlimited_mines(true);
@@ -1542,9 +1650,10 @@ int main(int argc, char** argv) {
         "Models\\Citizen\\ToolBucketMesh_resource.crs",
     };
     for (size_t i = 0; i < 8; ++i) load_render_model(vfs, renderer, TOOL_MESH_PATHS[i], tool_models[i]);
-    RenderModel m_barrow_empty, m_barrow_full;
+    RenderModel m_barrow_empty, m_barrow_full, m_sky;
     load_render_model(vfs, renderer, "Models\\Citizen\\BarrowEmptyMesh_resource.crs", m_barrow_empty);
     load_render_model(vfs, renderer, "Models\\Citizen\\BarrowFullMesh_resource.crs", m_barrow_full);
+    load_render_model(vfs, renderer, "Models\\Sky\\SkyMesh_resource.crs", m_sky);
     int32_t hand_bone_m = m_male.raw_mesh.find_node_index("rhand");
     if (hand_bone_m < 0) hand_bone_m = m_male.raw_mesh.find_node_index("hand");
     int32_t hand_bone_f = m_female.raw_mesh.find_node_index("rhand");
@@ -1609,6 +1718,9 @@ int main(int argc, char** argv) {
     st.sfx_treefall = &sfx_treefall;
     st.sfx_rain = &sfx_rain;
     st.music = &music;
+    st.help_topics = {"Camera & Controls", "Buildings & Upgrades", "CropFields & Orchards (8+8)", "Pastures & Livestock",
+                      "TownHall 5-Tab Stats & Graphs", "TradingPost, Seeds & Auto-Buy", "Tunnels & Bridges",
+                      "Diseases, Hospitals & Herbs", "Disasters (Fire & Tornado)", "Mods (.pkm) & Saves (.sav)"};
 
     auto rescan_save_items = [&]() {
         st.save_items.clear();
@@ -1662,6 +1774,7 @@ int main(int argc, char** argv) {
         {"ToolMap",          "[G] Minimapa Clicavel",                              ToolbarAction::ToggleMinimap, 0},
         {"ToolEventLog",     "[L] Log de Eventos da Vila",                         ToolbarAction::ToggleEventLog, 0},
         {"ToolPath",         "[U] Visualizar Rotas dos Cidadaos",                  ToolbarAction::TogglePaths, 0},
+        {"ToolLimit",        "[I] Limites de Producao (Resource Limits)",          ToolbarAction::ToggleLimits, 0},
         {"ToolbarPause",     "[Espaco] Pausar / Retomar",                          ToolbarAction::TogglePause, 0},
         {"ToolbarPlay",      "Velocidade 1x",                                      ToolbarAction::SpeedNormal, 0},
         {"ToolbarFast",      "[+] Velocidade 2x / 5x / 10x",                       ToolbarAction::SpeedFast, 0},
@@ -1794,6 +1907,8 @@ int main(int argc, char** argv) {
 
         // 1. Dynamic 1024x1024 Directional Shadow Map Pass (buildings + nearby trees)
         const bani::math::Vec3 sun_dir = sim.sun_direction();
+        const bani::math::Frustum frustum = bani::math::Frustum::from_view_proj(vp);
+        if (st.shadows_enabled) {
         renderer.begin_shadow_pass(target, sun_dir, 72.0f);
         for (const auto& b : sim.buildings()) {
             if (b.type == bani::game::BuildingType::CropField) continue;
@@ -1836,10 +1951,17 @@ int main(int argc, char** argv) {
             renderer.draw_shadow_mesh(rm->mesh, world, sopts);
         }
         renderer.end_shadow_pass();
+        }
 
-        // 2. Main 3D Lit Pass with PCF Shadows + Terrain Splatting + River Reflections + 3D Particles
+        // 2. Main 3D Lit Pass with PCF Shadows + Sky Dome + Terrain Splatting + Frustum Culling + LOD0-2
         renderer.begin_3d_env(vp, cam_right, cam_up, sun_dir,
                               snow_clock, snow_amount, sky, 38.0f, 115.0f);
+        if (m_sky.loaded) {
+            const auto sky_world = bani::math::Mat4::multiply(
+                bani::math::Mat4::scale(1.6f),
+                bani::math::Mat4::translation(st.cam_x, st.cam_y, -2.0f));
+            renderer.draw_mesh(m_sky.mesh, sky_world, m_sky.diffuse, nullptr, {sky.r + 0.35f, sky.g + 0.35f, sky.b + 0.35f, 1.0f});
+        }
 
         if (st.request_rebuild_terrain) {
             sim.terrain().build_terrain_mesh(t_verts, t_idx);
@@ -1924,14 +2046,17 @@ int main(int argc, char** argv) {
         if (!dec_sel_v.empty())  renderer.draw_world_tris(dec_sel_v,  &tex_dec_sel);
         if (!dec_clr_v.empty())  renderer.draw_world_tris(dec_clr_v,  &tex_dec_clr);
 
-        const float cull_r2 = 54.0f * 54.0f;
+        const float cull_r2 = 64.0f * 64.0f;
         for (const auto& n : sim.naturals()) {
             if (!n.alive) continue;
             const float wx = static_cast<float>(n.tx) + 0.5f;
             const float wy = static_cast<float>(n.ty) + 0.5f;
             const float dx = wx - st.cam_x;
             const float dy = wy - st.cam_y;
-            if (dx * dx + dy * dy > cull_r2) continue;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 > cull_r2) continue;
+            const float wz = sim.terrain().height_at_world(wx, wy);
+            if (!frustum.intersects_sphere({wx, wy, wz + 1.5f}, 2.8f)) continue;
 
             const RenderModel* rm = &m_oak;
             if (n.kind == bani::game::NaturalKind::AppleTree) rm = &m_apple;
@@ -1945,7 +2070,6 @@ int main(int argc, char** argv) {
             }
             if (!rm->loaded) continue;
 
-            const float wz = sim.terrain().height_at_world(wx, wy);
             const auto world = bani::math::Mat4::multiply(
                 bani::math::Mat4::multiply(bani::math::Mat4::scale(n.scale), bani::math::Mat4::rotation_z(n.yaw)),
                 bani::math::Mat4::translation(wx, wy, wz));
@@ -1963,7 +2087,7 @@ int main(int argc, char** argv) {
             } else {
                 opts.tint = {1.0f, 1.0f, 1.0f, 1.0f};
             }
-            renderer.draw_mesh_ex(rm->mesh, world, rm->diffuse, opts);
+            renderer.draw_mesh_ex(rm->select_lod(d2), world, rm->diffuse, opts);
         }
 
         auto draw_fence_perimeter = [&](int tx, int ty, int fw, int fh,
@@ -2127,8 +2251,14 @@ int main(int argc, char** argv) {
             bani::video::D3D11Renderer::Draw3DOptions opts;
             opts.ao_tex = rm.ao.valid() ? &rm.ao : nullptr;
             opts.roof_snow = rm.has_roof_snow;
-            if (b.id == st.inspected_building_id) opts.tint = {1.22f, 1.18f, 0.88f, 1.0f};
-            renderer.draw_mesh_ex(rm.mesh, world, rm.diffuse, opts);
+            if (b.on_fire || b.fire_damage > 1.0f) {
+                const float ch = std::clamp(1.0f - (b.fire_damage / 130.0f), 0.35f, 0.92f);
+                opts.tint = {ch, ch * 0.85f, ch * 0.78f, 1.0f}; // Damage charring!
+            } else if (b.id == st.inspected_building_id) {
+                opts.tint = {1.22f, 1.18f, 0.88f, 1.0f};
+            }
+            const float bd2 = (wx - st.cam_x) * (wx - st.cam_x) + (wy - st.cam_y) * (wy - st.cam_y);
+            renderer.draw_mesh_ex(rm.select_lod(bd2), world, rm.diffuse, opts);
         }
 
         std::vector<bani::asset::BoneTransform> sampled_pose;
@@ -2333,6 +2463,42 @@ int main(int argc, char** argv) {
         renderer.draw_particles_3d(smoke_particles, tex_smoke, false);
         renderer.draw_particles_3d(fire_particles, tex_smoke, true);
 
+        // Phase 7: Industrial IronSmoke (Blacksmith/IronMine/Tavern) + 3D World-Space Falling Rain & Snow!
+        std::vector<bani::video::D3D11Renderer::Particle3D> iron_smoke_p;
+        for (const auto& b : sim.buildings()) {
+            if (!b.complete || b.work_paused) continue;
+            if (b.type != bani::game::BuildingType::Blacksmith &&
+                b.type != bani::game::BuildingType::IronMine &&
+                b.type != bani::game::BuildingType::Tavern) continue;
+            const float bx = static_cast<float>(b.tx) + static_cast<float>(sim.building_width(b)) * 0.5f;
+            const float by = static_cast<float>(b.ty) + static_cast<float>(sim.building_height(b)) * 0.5f;
+            const float bz = sim.terrain().height_at_world(bx, by);
+            for (int k = 0; k < 4; ++k) {
+                const float ph = std::fmod(snow_clock * 0.35f + static_cast<float>(k) * 0.25f, 1.0f);
+                iron_smoke_p.push_back({{bx + ph * 0.8f, by + ph * 0.4f, bz + 3.4f + ph * 4.5f},
+                                        0.65f + ph * 1.4f, {0.26f, 0.25f, 0.25f, (1.0f - ph) * 0.65f}, ph * 2.5f});
+            }
+        }
+        if (!iron_smoke_p.empty()) renderer.draw_particles_3d(iron_smoke_p, tex_iron_smoke, false);
+
+        if (sim.is_winter() || sim.is_raining()) {
+            std::vector<bani::video::D3D11Renderer::Particle3D> weather_p;
+            const bool snowing = sim.is_winter();
+            const int cnt = snowing ? static_cast<int>(80.0f + 120.0f * sim.climate_snow_severity())
+                                    : static_cast<int>(120.0f * sim.rain_intensity());
+            for (int i = 0; i < cnt; ++i) {
+                const float ox = std::fmod(static_cast<float>(i * 73) + snow_clock * (snowing ? 1.2f : 0.4f), 36.0f) - 18.0f;
+                const float oy = std::fmod(static_cast<float>(i * 41) + snow_clock * (snowing ? 0.7f : 0.2f), 36.0f) - 18.0f;
+                const float oz = 16.0f - std::fmod(static_cast<float>(i * 29) + snow_clock * (snowing ? 3.2f : 18.0f), 16.0f);
+                weather_p.push_back({{st.cam_x + ox, st.cam_y + oy, ground_z + oz},
+                                     snowing ? 0.26f : 0.32f,
+                                     snowing ? bani::video::Color4{0.96f, 0.98f, 1.0f, 0.80f}
+                                             : bani::video::Color4{0.72f, 0.84f, 0.98f, 0.55f},
+                                     0.0f});
+            }
+            renderer.draw_particles_3d(weather_p, snowing ? tex_snow3d : tex_rain3d, false);
+        }
+
         // Emit CropDisease particles over infested CropFields, Orchards, or Pastures!
         std::vector<bani::video::D3D11Renderer::Particle3D> disease_particles;
         for (const auto& b : sim.buildings()) {
@@ -2508,12 +2674,15 @@ int main(int argc, char** argv) {
 
         const std::string season_key = "Month" + std::to_string(sim.month_index());
         const std::string* sname = seasons.find(season_key);
+        const std::string temp_str = st.use_fahrenheit
+            ? (std::to_string(static_cast<int>(sim.temperature_f())) + " F")
+            : (std::to_string(static_cast<int>(sim.temperature_c())) + " C");
         const std::string date_str =
             sim.town_name() + "  |  " +
             (sname ? *sname : season_key) + " - Year " + std::to_string(sim.year()) +
-            "  (" + std::to_string(static_cast<int>(sim.temperature_c())) + " C)" +
+            "  (" + temp_str + ")" +
             (st.paused ? "  [PAUSED]" : ("  [" + std::to_string(static_cast<int>(st.sim_speed)) + "x]")) +
-            "  |  Mods: " + std::to_string(enabled_mods.size());
+            "  |  [B]Pref [I]Lim [O]Opc [V]Conq [F1]Ajuda";
         renderer.draw_text(font, tex_font, date_str, 72.0f, 10.0f, 1.0f, {0.96f, 0.89f, 0.66f, 1.0f});
 
         const auto& res = sim.resources();
@@ -2573,6 +2742,7 @@ int main(int argc, char** argv) {
             else if (btn.action == ToolbarAction::ToggleMinimap && st.show_minimap) active = true;
             else if (btn.action == ToolbarAction::ToggleEventLog && st.show_event_log) active = true;
             else if (btn.action == ToolbarAction::TogglePaths && st.show_paths) active = true;
+            else if (btn.action == ToolbarAction::ToggleLimits && st.show_limits) active = true;
             else if (btn.action == ToolbarAction::ToggleMenu && st.show_menu) active = true;
             else if (btn.action == ToolbarAction::TogglePause && st.paused) active = true;
             else if (btn.action == ToolbarAction::SpeedNormal && !st.paused && st.sim_speed <= 1.1f) active = true;
@@ -2966,13 +3136,189 @@ int main(int argc, char** argv) {
                 renderer.draw_text(font, tex_font, val, 560.0f, y + 6.0f, 0.86f, {0.98f, 0.92f, 0.68f, 1.0f});
             };
             draw_opt(200.0f, "Terreno:", st.new_game_cfg.terrain_style == bani::game::TerrainStyle::Valleys ? "Valleys (Vales)" : "Mountains (Montanhas)");
-            draw_opt(246.0f, "Clima:", CLIM[st.new_game_cfg.climate % 3]);
-            draw_opt(292.0f, "Dificuldade:", DIFF[st.new_game_cfg.difficulty % 3]);
-            draw_opt(338.0f, "Desastres:", st.new_game_cfg.disasters ? "Ativados (ON)" : "Desativados (OFF)");
+            const char* sz_lbl = (st.new_game_cfg.map_size == 256) ? "Small (256x256)"
+                               : (st.new_game_cfg.map_size == 384) ? "Medium (384x384)"
+                               : (st.new_game_cfg.map_size == 512) ? "Large (512x512)" : "Quick (96x96)";
+            draw_opt(246.0f, "Tamanho:", sz_lbl);
+            draw_opt(292.0f, "Clima:", CLIM[st.new_game_cfg.climate % 3]);
+            draw_opt(338.0f, "Dificuldade:", DIFF[st.new_game_cfg.difficulty % 3]);
             draw_opt(384.0f, "Seed:", std::to_string(st.new_game_cfg.seed) + "  (clique para sortear)");
 
             renderer.draw_rect(500.0f, 452.0f, 280.0f, 44.0f, {0.22f, 0.40f, 0.24f, 0.96f});
             renderer.draw_text(font, tex_font, "Iniciar Nova Vila", 554.0f, 462.0f, 0.95f, {0.96f, 1.0f, 0.94f, 1.0f});
+        }
+
+        // 4. Phase 6: TownHall 5-Tab Statistics & Historical Graphs (B)
+        if (st.show_townhall && !st.show_menu) {
+            renderer.draw_rect(200.0f, 86.0f, 880.0f, 480.0f, {0.07f, 0.08f, 0.10f, 0.96f});
+            renderer.draw_rect(200.0f, 86.0f, 880.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
+            renderer.draw_text(font, tex_font, "Prefeitura (Town Hall) - Estatisticas & Graficos (B)", 218.0f, 94.0f, 0.92f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(1044.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 1052.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+
+            static const char* TH_TABS[5] = {"Overview", "Inventory", "Production", "Graphs", "Buildings/Nom."};
+            for (int t = 0; t < 5; ++t) {
+                const float tx = 216.0f + static_cast<float>(t) * 168.0f;
+                renderer.draw_rect(tx, 130.0f, 162.0f, 32.0f,
+                                   (st.townhall_tab == t) ? bani::video::Color4{0.42f, 0.34f, 0.16f, 0.96f}
+                                                          : bani::video::Color4{0.14f, 0.15f, 0.19f, 0.92f});
+                renderer.draw_text(font, tex_font, TH_TABS[t], tx + 14.0f, 136.0f, 0.78f, {0.96f, 0.94f, 0.84f, 1.0f});
+            }
+            if (st.townhall_tab == 0) {
+                int kids = 0;
+                for (const auto& c : sim.citizens()) if (c.age < 10.0f) ++kids;
+                renderer.draw_text(font, tex_font, "Populacao: " + std::to_string(sim.citizens().size()) +
+                                   " (Criancas:" + std::to_string(kids) + " Estudantes:" + std::to_string(sim.student_count()) +
+                                   " Educados:" + std::to_string(sim.educated_count()) + ")", 224.0f, 182.0f, 0.82f, {0.90f, 0.94f, 0.92f, 1.0f});
+                renderer.draw_text(font, tex_font, "Capacidade Residencial: " + std::to_string(sim.total_housing_capacity()) +
+                                   " | Edificios Prontos: " + std::to_string(sim.completed_building_count()), 224.0f, 218.0f, 0.82f, {0.88f, 0.92f, 0.94f, 1.0f});
+                renderer.draw_text(font, tex_font, "Dieta Balanceada: " + std::to_string(sim.diet_variety_count()) +
+                                   "/4 grupos | Conquistas: " + std::to_string(sim.unlocked_achievement_count()) + "/" +
+                                   std::to_string(sim.achievements().size()), 224.0f, 254.0f, 0.82f, {0.96f, 0.90f, 0.65f, 1.0f});
+            } else if (st.townhall_tab == 1) {
+                renderer.draw_text(font, tex_font, "Alimentos (" + std::to_string(res.food) + "): Prot=" + std::to_string(res.food_protein) +
+                                   " Graos=" + std::to_string(res.food_grain) + " Veg=" + std::to_string(res.food_vegetable) +
+                                   " Frutas=" + std::to_string(res.food_fruit), 224.0f, 182.0f, 0.80f, {0.90f, 0.95f, 0.88f, 1.0f});
+                renderer.draw_text(font, tex_font, "Materiais: Madeira=" + std::to_string(res.logs) + " Pedra=" + std::to_string(res.stone) +
+                                   " Ferro=" + std::to_string(res.iron) + " Carvao=" + std::to_string(res.coal) + " Lenha=" + std::to_string(res.firewood),
+                                   224.0f, 218.0f, 0.80f, {0.88f, 0.92f, 0.94f, 1.0f});
+                renderer.draw_text(font, tex_font, "Equipamentos: Ferram.Ferro=" + std::to_string(res.iron_tools) + " Aco=" + std::to_string(res.steel_tools) +
+                                   " | Casacos Couro=" + std::to_string(res.leather_coats) + " La=" + std::to_string(res.wool_coats) +
+                                   " Quente=" + std::to_string(res.warm_coats), 224.0f, 254.0f, 0.78f, {0.92f, 0.90f, 0.82f, 1.0f});
+                renderer.draw_text(font, tex_font, "Outros: Ervas=" + std::to_string(res.herbs) + " La=" + std::to_string(res.wool) +
+                                   " Couro=" + std::to_string(res.leather) + " Cerveja(Ale)=" + std::to_string(res.ale),
+                                   224.0f, 290.0f, 0.80f, {0.88f, 0.92f, 0.94f, 1.0f});
+            } else if (st.townhall_tab == 2) {
+                const auto& cf = sim.current_year_flow();
+                const auto& pf = sim.prev_year_flow();
+                renderer.draw_text(font, tex_font, "Fluxo Ano Atual: Comida +" + std::to_string(cf.food_produced) + " / -" + std::to_string(cf.food_used) +
+                                   " | Ferram +" + std::to_string(cf.tools_produced) + " | Casacos +" + std::to_string(cf.coats_produced),
+                                   224.0f, 182.0f, 0.80f, {0.90f, 0.96f, 0.88f, 1.0f});
+                renderer.draw_text(font, tex_font, "Fluxo Ano Anterior: Comida +" + std::to_string(pf.food_produced) + " / -" + std::to_string(pf.food_used) +
+                                   " | Ferram +" + std::to_string(pf.tools_produced) + " | Casacos +" + std::to_string(pf.coats_produced),
+                                   224.0f, 222.0f, 0.80f, {0.84f, 0.88f, 0.92f, 1.0f});
+            } else if (st.townhall_tab == 3) {
+                renderer.draw_text(font, tex_font, "Historico (ate 100 anos) - Verde=Comida | Ouro=Populacao | Azul=Lenha", 224.0f, 174.0f, 0.78f, {0.96f, 0.92f, 0.72f, 1.0f});
+                renderer.draw_rect(224.0f, 206.0f, 830.0f, 320.0f, {0.04f, 0.05f, 0.07f, 0.92f});
+                const auto& hist = sim.history();
+                const size_t n = std::min<size_t>(hist.size(), 40);
+                if (n > 0) {
+                    const float slot_w = 810.0f / static_cast<float>(std::max<size_t>(1, n));
+                    for (size_t i = 0; i < n; ++i) {
+                        const auto& hs = hist[hist.size() - n + i];
+                        const float x = 234.0f + static_cast<float>(i) * slot_w;
+                        const float h_food = std::min(300.0f, static_cast<float>(hs.food) * 0.20f);
+                        const float h_pop  = std::min(300.0f, static_cast<float>(hs.population) * 5.0f);
+                        const float h_fw   = std::min(300.0f, static_cast<float>(hs.firewood) * 0.60f);
+                        renderer.draw_rect(x, 520.0f - h_food, std::max(3.0f, slot_w * 0.28f), h_food, {0.28f, 0.76f, 0.36f, 0.90f});
+                        renderer.draw_rect(x + slot_w * 0.30f, 520.0f - h_pop, std::max(3.0f, slot_w * 0.28f), h_pop, {0.96f, 0.80f, 0.26f, 0.95f});
+                        renderer.draw_rect(x + slot_w * 0.60f, 520.0f - h_fw, std::max(3.0f, slot_w * 0.28f), h_fw, {0.34f, 0.62f, 0.92f, 0.90f});
+                    }
+                }
+            } else {
+                renderer.draw_text(font, tex_font, "Total de Estruturas: " + std::to_string(sim.buildings().size()) +
+                                   " | Nomades aguardando: " + std::to_string(sim.pending_nomads()), 224.0f, 182.0f, 0.84f, {0.94f, 0.92f, 0.84f, 1.0f});
+                renderer.draw_rect(220.0f, 506.0f, 180.0f, 38.0f, {0.22f, 0.38f, 0.24f, 0.95f});
+                renderer.draw_text(font, tex_font, "Aceitar Nomades", 240.0f, 515.0f, 0.80f, {0.95f, 1.0f, 0.95f, 1.0f});
+                renderer.draw_rect(420.0f, 506.0f, 180.0f, 38.0f, {0.46f, 0.18f, 0.18f, 0.95f});
+                renderer.draw_text(font, tex_font, "Recusar Nomades", 438.0f, 515.0f, 0.80f, {1.0f, 0.94f, 0.94f, 1.0f});
+            }
+        }
+
+        // 5. Phase 6: Editable Resource Limits Window (I)
+        if (st.show_limits && !st.show_menu) {
+            renderer.draw_rect(360.0f, 100.0f, 560.0f, 410.0f, {0.07f, 0.08f, 0.10f, 0.96f});
+            renderer.draw_rect(360.0f, 100.0f, 560.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
+            renderer.draw_text(font, tex_font, "Limites de Producao - UtilityLimits (I)", 378.0f, 108.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(884.0f, 108.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 892.0f, 109.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+
+            const auto& L = sim.limits();
+            const std::pair<const char*, int> rows[10] = {
+                {"Food (Comida)", L.food}, {"Logs (Madeira)", L.logs}, {"Stone (Pedra)", L.stone},
+                {"Iron (Ferro)", L.iron}, {"Coal (Carvao)", L.coal}, {"Firewood (Lenha)", L.firewood},
+                {"Tools (Ferram.)", L.tools}, {"Coats (Casacos)", L.coats}, {"Herbs (Ervas)", L.herbs}, {"Ale (Cerveja)", L.ale}
+            };
+            for (int r = 0; r < 10; ++r) {
+                const float ry = 152.0f + static_cast<float>(r) * 32.0f;
+                renderer.draw_text(font, tex_font, rows[r].first, 380.0f, ry + 4.0f, 0.80f, {0.90f, 0.93f, 0.95f, 1.0f});
+                renderer.draw_text(font, tex_font, std::to_string(rows[r].second), 680.0f, ry + 4.0f, 0.84f, {0.98f, 0.92f, 0.62f, 1.0f});
+                renderer.draw_rect(770.0f, ry + 2.0f, 42.0f, 24.0f, {0.30f, 0.22f, 0.22f, 0.95f});
+                renderer.draw_text(font, tex_font, "-", 786.0f, ry + 2.0f, 0.84f, {1.0f, 0.95f, 0.95f, 1.0f});
+                renderer.draw_rect(824.0f, ry + 2.0f, 42.0f, 24.0f, {0.22f, 0.34f, 0.24f, 0.95f});
+                renderer.draw_text(font, tex_font, "+", 839.0f, ry + 2.0f, 0.84f, {0.95f, 1.0f, 0.95f, 1.0f});
+            }
+        }
+
+        // 6. Phase 6: Options Menu & 4 Tutorials (O)
+        if (st.show_options && !st.show_menu) {
+            renderer.draw_rect(320.0f, 100.0f, 640.0f, 430.0f, {0.07f, 0.08f, 0.10f, 0.96f});
+            renderer.draw_rect(320.0f, 100.0f, 640.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
+            renderer.draw_text(font, tex_font, "Opcoes (Audio, Video, Auto-Save & Tutoriais) (O)", 338.0f, 108.0f, 0.88f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(924.0f, 108.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 932.0f, 109.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+
+            auto draw_cfg = [&](float y, const char* lbl, const std::string& val) {
+                renderer.draw_text(font, tex_font, lbl, 344.0f, y + 4.0f, 0.80f, {0.88f, 0.92f, 0.96f, 1.0f});
+                renderer.draw_rect(560.0f, y, 360.0f, 32.0f, {0.16f, 0.19f, 0.24f, 0.95f});
+                renderer.draw_text(font, tex_font, val, 580.0f, y + 5.0f, 0.80f, {0.98f, 0.92f, 0.68f, 1.0f});
+            };
+            draw_cfg(156.0f, "Volume Master:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Master) * 100.0f)) + "%");
+            draw_cfg(198.0f, "Volume Musica:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Music) * 100.0f)) + "%");
+            draw_cfg(240.0f, "Volume SFX:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Sfx) * 100.0f)) + "%");
+            draw_cfg(282.0f, "Volume Ambiente:", std::to_string(static_cast<int>(audio.channel_volume(bani::audio::AudioChannel::Ambient) * 100.0f)) + "%");
+            draw_cfg(324.0f, "Temperatura:", st.use_fahrenheit ? "Fahrenheit (F)" : "Celsius (C)");
+            draw_cfg(366.0f, "Sombras PCF 3D:", st.shadows_enabled ? "Ativadas (ON)" : "Desativadas (OFF)");
+            draw_cfg(408.0f, "Auto-Save:", st.autosave_interval_min == 0 ? "Desativado" : ("A cada " + std::to_string(st.autosave_interval_min) + " min"));
+
+            static const char* TUT_BTNS[4] = {"Tut 1: Inicio", "Tut 2: Sobrev.", "Tut 3: Comida", "Tut 4: Comerc."};
+            for (int t = 0; t < 4; ++t) {
+                const float bx = 340.0f + static_cast<float>(t) * 150.0f;
+                renderer.draw_rect(bx, 464.0f, 142.0f, 38.0f, {0.22f, 0.34f, 0.24f, 0.95f});
+                renderer.draw_text(font, tex_font, TUT_BTNS[t], bx + 12.0f, 473.0f, 0.74f, {0.95f, 1.0f, 0.95f, 1.0f});
+            }
+        }
+
+        // 7. Phase 6: 36 Achievements Gallery (V)
+        if (st.show_achievements && !st.show_menu) {
+            renderer.draw_rect(200.0f, 86.0f, 880.0f, 494.0f, {0.07f, 0.08f, 0.10f, 0.96f});
+            renderer.draw_rect(200.0f, 86.0f, 880.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
+            renderer.draw_text(font, tex_font, "Conquistas Banished (" + std::to_string(sim.unlocked_achievement_count()) + "/" +
+                               std::to_string(sim.achievements().size()) + ") (V)", 218.0f, 94.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(1044.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 1052.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+            const auto& achs = sim.achievements();
+            for (size_t i = 0; i < achs.size() && i < 36; ++i) {
+                const int col = static_cast<int>(i) / 18;
+                const int row = static_cast<int>(i) % 18;
+                const float ax = 216.0f + static_cast<float>(col) * 428.0f;
+                const float ay = 132.0f + static_cast<float>(row) * 24.0f;
+                renderer.draw_text(font, tex_font, std::string(achs[i].unlocked ? "[OK] " : "[  ] ") + achs[i].title,
+                                   ax, ay, 0.70f,
+                                   achs[i].unlocked ? bani::video::Color4{0.62f, 0.98f, 0.56f, 1.0f}
+                                                    : bani::video::Color4{0.76f, 0.78f, 0.82f, 1.0f});
+            }
+        }
+
+        // 8. Phase 6: Help Encyclopedia (F1)
+        if (st.show_help && !st.show_menu) {
+            renderer.draw_rect(220.0f, 86.0f, 840.0f, 474.0f, {0.07f, 0.08f, 0.10f, 0.96f});
+            renderer.draw_rect(220.0f, 86.0f, 840.0f, 38.0f, {0.16f, 0.14f, 0.11f, 0.98f});
+            renderer.draw_text(font, tex_font, "Enciclopedia & Ajuda Banished (F1)", 238.0f, 94.0f, 0.90f, {0.98f, 0.90f, 0.64f, 1.0f});
+            renderer.draw_rect(1024.0f, 94.0f, 28.0f, 24.0f, {0.42f, 0.16f, 0.16f, 0.95f});
+            renderer.draw_text(font, tex_font, "X", 1032.0f, 95.0f, 0.85f, {1.0f, 0.92f, 0.92f, 1.0f});
+            for (size_t i = 0; i < st.help_topics.size(); ++i) {
+                renderer.draw_text(font, tex_font, std::to_string(i + 1) + ". " + st.help_topics[i],
+                                   244.0f, 140.0f + static_cast<float>(i) * 34.0f, 0.82f, {0.90f, 0.94f, 0.96f, 1.0f});
+            }
+        }
+
+        // 9. Active Tutorial Goal Tracker Banner
+        if (sim.tutorial().active && !st.show_menu) {
+            renderer.draw_rect(16.0f, 76.0f, 520.0f, 54.0f, {0.08f, 0.12f, 0.16f, 0.92f});
+            renderer.draw_rect(16.0f, 76.0f, 520.0f, 2.0f, {0.96f, 0.82f, 0.30f, 0.95f});
+            renderer.draw_text(font, tex_font, sim.tutorial().scenario_title, 26.0f, 82.0f, 0.78f, {0.98f, 0.90f, 0.56f, 1.0f});
+            renderer.draw_text(font, tex_font, sim.tutorial().step_goal, 26.0f, 104.0f, 0.74f, {0.90f, 0.96f, 0.92f, 1.0f});
         }
 
         renderer.end_frame(!smoke_test);
@@ -2985,8 +3331,9 @@ int main(int argc, char** argv) {
         st.hovered_toolbar_idx = 0;
         sim.tick(2.0f);
         render_frame(0.016f);
-        std::cout << "[OK] Playable Village v6 Smoke Test: "
+        std::cout << "[OK] Playable Village v7 Smoke Test: "
                   << applied_templates << " templates applied, "
+                  << loaded_achievements << " achievements, "
                   << bicon_sheet.sprites().size() << "+" << cicon_sheet.sprites().size() << " status icons, "
                   << citizen_anims.clips().size() << " citizen anim clips, "
                   << mod_mgr.mods().size() << " .pkm mods discovered (" << enabled_mods.size() << " enabled), "
@@ -3107,6 +3454,16 @@ int main(int argc, char** argv) {
 
         if (!st.paused) {
             sim.tick(dt * st.sim_speed);
+            if (st.autosave_interval_min > 0) {
+                st.autosave_timer += dt;
+                if (st.autosave_timer >= static_cast<float>(st.autosave_interval_min * 60)) {
+                    st.autosave_timer = 0.0f;
+                    const std::filesystem::path auto_path = R"(D:\projects\bani\04_dumps\AutoSave.sav)";
+                    if (sim.save_banished_sav(auto_path, enabled_mods)) {
+                        set_banner(st, "Auto-Save concluido (AutoSave.sav)!");
+                    }
+                }
+            }
         }
 
         // Update Phase 3 Dynamic Audio (Playlist + Spatial Ambient + Positional Tool/Animal SFX + Alerts)

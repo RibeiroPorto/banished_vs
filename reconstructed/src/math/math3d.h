@@ -225,4 +225,46 @@ struct Mat4 {
     }
 };
 
+// 6-plane View Frustum extracted from row-vector D3D11 view_proj matrix (Gribb-Hartmann).
+struct Frustum {
+    Vec4 planes[6]{};
+
+    static Frustum from_view_proj(const Mat4& vp) {
+        Frustum f{};
+        // Left: col3 + col0
+        f.planes[0] = {vp.m[0][3] + vp.m[0][0], vp.m[1][3] + vp.m[1][0], vp.m[2][3] + vp.m[2][0], vp.m[3][3] + vp.m[3][0]};
+        // Right: col3 - col0
+        f.planes[1] = {vp.m[0][3] - vp.m[0][0], vp.m[1][3] - vp.m[1][0], vp.m[2][3] - vp.m[2][0], vp.m[3][3] - vp.m[3][0]};
+        // Bottom: col3 + col1
+        f.planes[2] = {vp.m[0][3] + vp.m[0][1], vp.m[1][3] + vp.m[1][1], vp.m[2][3] + vp.m[2][1], vp.m[3][3] + vp.m[3][1]};
+        // Top: col3 - col1
+        f.planes[3] = {vp.m[0][3] - vp.m[0][1], vp.m[1][3] - vp.m[1][1], vp.m[2][3] - vp.m[2][1], vp.m[3][3] - vp.m[3][1]};
+        // Near (D3D11 z >= 0): col2
+        f.planes[4] = {vp.m[0][2], vp.m[1][2], vp.m[2][2], vp.m[3][2]};
+        // Far (D3D11 z <= w): col3 - col2
+        f.planes[5] = {vp.m[0][3] - vp.m[0][2], vp.m[1][3] - vp.m[1][2], vp.m[2][3] - vp.m[2][2], vp.m[3][3] - vp.m[3][2]};
+
+        for (int i = 0; i < 6; ++i) {
+            const float len = std::sqrt(f.planes[i].x * f.planes[i].x +
+                                        f.planes[i].y * f.planes[i].y +
+                                        f.planes[i].z * f.planes[i].z);
+            if (len > 1e-6f) {
+                f.planes[i].x /= len;
+                f.planes[i].y /= len;
+                f.planes[i].z /= len;
+                f.planes[i].w /= len;
+            }
+        }
+        return f;
+    }
+
+    bool intersects_sphere(const Vec3& center, float radius) const {
+        for (int i = 0; i < 6; ++i) {
+            const float dist = planes[i].x * center.x + planes[i].y * center.y + planes[i].z * center.z + planes[i].w;
+            if (dist < -radius) return false;
+        }
+        return true;
+    }
+};
+
 } // namespace bani::math

@@ -297,11 +297,13 @@ void VillageSimulation::add_food(int group, int amount) {
     else if (group == 1) resources_.food_grain += amount;
     else if (group == 2) resources_.food_vegetable += amount;
     else resources_.food_fruit += amount;
+    cur_flow_.food_produced += amount;
     resources_.food = resources_.food_protein + resources_.food_grain + resources_.food_vegetable + resources_.food_fruit;
 }
 
 void VillageSimulation::consume_food(int amount) {
     if (amount <= 0) return;
+    cur_flow_.food_used += amount;
     int rem = amount;
     int* groups[4] = {&resources_.food_protein, &resources_.food_grain, &resources_.food_vegetable, &resources_.food_fruit};
     for (int pass = 0; pass < 2 && rem > 0; ++pass) {
@@ -322,6 +324,7 @@ void VillageSimulation::consume_food(int amount) {
 
 void VillageSimulation::add_tools(bool steel, int amount) {
     if (amount <= 0) return;
+    cur_flow_.tools_produced += amount;
     if (steel) resources_.steel_tools += amount;
     else resources_.iron_tools += amount;
     resources_.tools = resources_.iron_tools + resources_.steel_tools;
@@ -329,6 +332,7 @@ void VillageSimulation::add_tools(bool steel, int amount) {
 
 void VillageSimulation::add_coats(int tier, int amount) {
     if (amount <= 0) return;
+    cur_flow_.coats_produced += amount;
     if (tier == 2) resources_.warm_coats += amount;
     else if (tier == 1) resources_.wool_coats += amount;
     else resources_.leather_coats += amount;
@@ -408,6 +412,15 @@ void VillageSimulation::new_world_ex(const NewGameSettings& cfg) {
     terrain_.generate(cfg.map_size, cfg.map_size, cfg.seed, cfg.terrain_style);
     spawn_starting_village(cfg.difficulty);
     populate_forest_and_ore(cfg.seed);
+    history_.clear();
+    cur_flow_ = {};
+    prev_flow_ = {};
+    trades_completed_ = 0;
+    fires_extinguished_ = 0;
+    roads_built_ = 0;
+    bridges_built_ = 0;
+    tunnels_built_ = 0;
+    record_history_sample();
     push_event("Vila '" + town_name_ + "' fundada (seed " + std::to_string(cfg.seed) + ").");
 }
 
@@ -725,6 +738,7 @@ int VillageSimulation::place_road_line(int x0, int y0, int x1, int y1, bool ston
     for (int x = x0; x != x1 + sx; x += sx) try_road(x, y0);
     const int sy = (y1 >= y0) ? 1 : -1;
     for (int y = y0; y != y1 + sy; y += sy) try_road(x1, y);
+    roads_built_ += placed;
     return placed;
 }
 
@@ -744,7 +758,10 @@ int VillageSimulation::place_bridge_line(int x0, int y0, int x1, int y1) {
         const int sy = (y1 >= y0) ? 1 : -1;
         for (int y = y0; y != y1 + sy; y += sy) try_bridge(x0, y);
     }
-    if (placed > 0) push_event("Ponte de madeira construida (" + std::to_string(placed) + " segmentos).");
+    if (placed > 0) {
+        ++bridges_built_;
+        push_event("Ponte de madeira construida (" + std::to_string(placed) + " segmentos).");
+    }
     return placed;
 }
 
@@ -786,7 +803,10 @@ int VillageSimulation::place_tunnel_line(int x0, int y0, int x1, int y1) {
             buildings_.push_back(b);
         }
     }
-    if (placed > 0) push_event("Tunel escavado na montanha (" + std::to_string(placed) + " blocos)!");
+    if (placed > 0) {
+        ++tunnels_built_;
+        push_event("Tunel escavado na montanha (" + std::to_string(placed) + " blocos)!");
+    }
     return placed;
 }
 
@@ -1250,6 +1270,159 @@ float VillageSimulation::temperature_c() const {
     return TEMPS[month_index_ % 12] + offset;
 }
 
+float VillageSimulation::climate_snow_severity() const {
+    // Exact decompiled tail floats from Game\Climate\Mild/Fair/Harsh_resource.crs
+    if (climate_mode_ == 0) return 0.1f;
+    if (climate_mode_ == 2) return 0.6f;
+    return 0.4f;
+}
+
+void VillageSimulation::record_history_sample() {
+    HistorySample s;
+    s.year = year_;
+    s.population = static_cast<int>(citizens_.size());
+    s.food = resources_.food;
+    s.logs = resources_.logs;
+    s.firewood = resources_.firewood;
+    s.stone = resources_.stone;
+    s.iron = resources_.iron;
+    s.tools = resources_.tools;
+    s.coats = resources_.coats;
+    if (!citizens_.empty()) {
+        float sh = 0.0f, sp = 0.0f;
+        for (const auto& c : citizens_) { sh += c.health; sp += c.happiness; }
+        s.avg_health = static_cast<int>(100.0f * sh / static_cast<float>(citizens_.size()));
+        s.avg_happiness = static_cast<int>(100.0f * sp / static_cast<float>(citizens_.size()));
+    }
+    history_.push_back(s);
+    if (history_.size() > 100) history_.erase(history_.begin());
+}
+
+int VillageSimulation::load_achievements(const io::VirtualFS& vfs) {
+    achievements_.clear();
+    asset::StringTable st;
+    if (!st.load(vfs, "Dialog\\StringTable_achievement.crs")) return 0;
+    for (const auto& kv : st.entries()) {
+        const std::string& k = kv.first;
+        if (k.size() > 4 && k.compare(k.size() - 4, 4, "Desc") == 0) continue;
+        AchievementEntry e;
+        e.key = k;
+        e.title = kv.second;
+        if (const auto* d = st.find(k + "Desc")) e.description = *d;
+        achievements_.push_back(std::move(e));
+    }
+    return static_cast<int>(achievements_.size());
+}
+
+int VillageSimulation::unlocked_achievement_count() const {
+    int n = 0;
+    for (const auto& a : achievements_) if (a.unlocked) ++n;
+    return n;
+}
+
+void VillageSimulation::update_achievements() {
+    if (achievements_.empty()) return;
+    const int pop = static_cast<int>(citizens_.size());
+    const int edu = educated_count();
+    const int bld = completed_building_count();
+    auto check_unlock = [&](const char* key, bool cond) {
+        if (!cond) return;
+        for (auto& a : achievements_) {
+            if (a.key == key && !a.unlocked) {
+                a.unlocked = true;
+                push_event("Conquista desbloqueada: " + a.title + "!");
+                break;
+            }
+        }
+    };
+    check_unlock("Settlement", pop >= 20);
+    check_unlock("Village", pop >= 40);
+    check_unlock("Town", pop >= 48);
+    check_unlock("Educated", pop >= 10 && edu >= pop);
+    check_unlock("Builder", bld >= 10);
+    check_unlock("MasterBuilder", bld >= 20);
+    check_unlock("Lumberjack", resources_.logs >= 150 || resources_.firewood >= 200);
+    check_unlock("Miner", resources_.iron >= 80 || resources_.coal >= 80);
+    check_unlock("Mason", resources_.stone >= 120);
+    check_unlock("Blacksmith", resources_.steel_tools >= 10 || resources_.tools >= 50);
+    check_unlock("Tailor", resources_.warm_coats >= 5 || resources_.coats >= 40);
+    check_unlock("Trader", trades_completed_ >= 1);
+    check_unlock("MasterTrader", trades_completed_ >= 5);
+    check_unlock("Foodie", diet_variety_count() >= 4 && resources_.food >= 1000);
+    check_unlock("Highwaymen", roads_built_ >= 25);
+    check_unlock("GoldenGate", bridges_built_ >= 1);
+    check_unlock("Firefighter", fires_extinguished_ >= 1);
+    check_unlock("MountainMen", tunnels_built_ >= 1);
+    check_unlock("Style", [&]() {
+        for (const auto& b : buildings_) if (b.complete && b.type == BuildingType::StoneHouse) return true;
+        return false;
+    }());
+}
+
+void VillageSimulation::start_tutorial(int scenario_id) {
+    tutorial_ = {};
+    tutorial_.active = true;
+    tutorial_.scenario = std::clamp(scenario_id, 0, 3);
+    tutorial_.step = 0;
+    tutorial_.completed = false;
+    static const char* TITLES[4] = {
+        "Tutorial 1: Getting Started",
+        "Tutorial 2: Survival",
+        "Tutorial 3: Food Production",
+        "Tutorial 4: Trade & Expansion",
+    };
+    tutorial_.scenario_title = TITLES[tutorial_.scenario];
+    update_tutorial();
+    push_event("Iniciado " + tutorial_.scenario_title);
+}
+
+void VillageSimulation::update_tutorial() {
+    if (!tutorial_.active || tutorial_.completed) return;
+    auto has_b = [&](BuildingType t) {
+        for (const auto& b : buildings_) if (b.type == t) return true;
+        return false;
+    };
+    if (tutorial_.scenario == 0) {
+        if (tutorial_.step == 0) {
+            tutorial_.step_goal = "Passo 1/2: Construa uma nova Wood House (ou Stone House).";
+            int houses = 0;
+            for (const auto& b : buildings_) if (b.type == BuildingType::WoodHouse || b.type == BuildingType::StoneHouse) ++houses;
+            if (houses >= 3) tutorial_.step = 1;
+        }
+        if (tutorial_.step == 1) {
+            tutorial_.step_goal = "Passo 2/2: Trace uma estrada (DirtRoad ou StoneRoad).";
+            if (roads_built_ > 0) { tutorial_.completed = true; tutorial_.step_goal = "Tutorial 1 concluido!"; }
+        }
+    } else if (tutorial_.scenario == 1) {
+        if (tutorial_.step == 0) {
+            tutorial_.step_goal = "Passo 1/2: Construa uma Gatherer Hut para coletar alimentos.";
+            if (has_b(BuildingType::GathererShelter)) tutorial_.step = 1;
+        }
+        if (tutorial_.step == 1) {
+            tutorial_.step_goal = "Passo 2/2: Atribua ao menos 2 Gatherers na janela Profissoes [F2].";
+            if (profession_count(CitizenJob::Gatherer) >= 2) { tutorial_.completed = true; tutorial_.step_goal = "Tutorial 2 concluido!"; }
+        }
+    } else if (tutorial_.scenario == 2) {
+        if (tutorial_.step == 0) {
+            tutorial_.step_goal = "Passo 1/2: Demarque um Crop Field (arraste >= 4x4).";
+            if (has_b(BuildingType::CropField)) tutorial_.step = 1;
+        }
+        if (tutorial_.step == 1) {
+            tutorial_.step_goal = "Passo 2/2: Demarque um Orchard ou Pasture.";
+            if (has_b(BuildingType::Orchard) || has_b(BuildingType::Pasture)) { tutorial_.completed = true; tutorial_.step_goal = "Tutorial 3 concluido!"; }
+        }
+    } else {
+        if (tutorial_.step == 0) {
+            tutorial_.step_goal = "Passo 1/2: Construa um Trading Post na margem do rio.";
+            if (has_b(BuildingType::TradingPost)) tutorial_.step = 1;
+        }
+        if (tutorial_.step == 1) {
+            tutorial_.step_goal = "Passo 2/2: Conclua uma troca com o Barco Mercador [K].";
+            if (trades_completed_ >= 1) { tutorial_.completed = true; tutorial_.step_goal = "Tutorial 4 concluido!"; }
+        }
+    }
+}
+
 math::Vec3 VillageSimulation::sun_direction() const {
     const float phase = (static_cast<float>(month_index_) + month_timer_ / season_length_sec_) / 12.0f;
     const float elev = 0.55f + 0.35f * std::sin(phase * 6.28318f);
@@ -1333,6 +1506,9 @@ void VillageSimulation::tick(float dt_seconds) {
         month_index_ = (month_index_ + 1) % 12;
         if (month_index_ == 0) {
             ++year_;
+            prev_flow_ = cur_flow_;
+            cur_flow_ = {};
+            record_history_sample();
             // Base Banished ages ~5 yrs/game-year; oneyearisoneyear.pkm overrides aging_factor to 1.2!
             const float age_step = (citizen_aging_factor_ < 1.5f) ? 1.0f : 5.0f;
             for (auto& c : citizens_) {
@@ -1461,6 +1637,8 @@ void VillageSimulation::tick(float dt_seconds) {
     update_buildings_and_economy(dt_seconds);
     update_education_and_health(dt_seconds);
     update_trader_and_disasters(dt_seconds);
+    update_achievements();
+    update_tutorial();
     for (auto& c : citizens_) {
         update_citizen(c, dt_seconds);
     }
@@ -1607,6 +1785,7 @@ bool VillageSimulation::execute_trade(int offer_logs, int offer_firewood,
     trader_boat_.stock_tools -= buy_tools;
     trader_boat_.stock_coats -= buy_coats;
     trader_boat_.stock_herbs -= buy_herbs;
+    ++trades_completed_;
     return true;
 }
 
@@ -1725,6 +1904,7 @@ void VillageSimulation::update_trader_and_disasters(float dt) {
             if (b.fire_damage <= 0.0f) {
                 b.on_fire = false;
                 b.fire_damage = 0.0f;
+                ++fires_extinguished_;
             }
         } else {
             b.fire_damage += dt * 7.5f;

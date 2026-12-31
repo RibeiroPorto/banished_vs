@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset/string_table.h"
 #include "asset/template_loader.h"
 #include "game/pathfinding.h"
 #include "game/terrain.h"
@@ -127,11 +128,54 @@ struct ResourceLimits {
 struct NewGameSettings {
     std::string town_name = "AldeiaNova";
     uint32_t seed = 2026u;
-    int map_size = 96;
+    int map_size = 96;  // 96 (Quick), 256 (Small), 384 (Medium), 512 (Large)
     TerrainStyle terrain_style = TerrainStyle::Valleys;
-    int climate = 1;    // 0 = Mild, 1 = Fair, 2 = Harsh
+    int climate = 1;    // 0 = Mild (0.1), 1 = Fair (0.4), 2 = Harsh (0.6)
     int difficulty = 1; // 0 = Easy, 1 = Medium, 2 = Hard
     bool disasters = true;
+};
+
+struct HistorySample {
+    int year = 1;
+    int population = 0;
+    int food = 0;
+    int logs = 0;
+    int firewood = 0;
+    int stone = 0;
+    int iron = 0;
+    int tools = 0;
+    int coats = 0;
+    int avg_health = 100;
+    int avg_happiness = 85;
+};
+
+struct YearlyFlow {
+    int food_produced = 0;
+    int food_used = 0;
+    int logs_produced = 0;
+    int logs_used = 0;
+    int firewood_produced = 0;
+    int firewood_used = 0;
+    int tools_produced = 0;
+    int coats_produced = 0;
+    int stone_produced = 0;
+    int iron_produced = 0;
+};
+
+struct AchievementEntry {
+    std::string key;
+    std::string title;
+    std::string description;
+    bool unlocked = false;
+};
+
+struct TutorialState {
+    bool active = false;
+    int scenario = 0; // 0=Getting Started, 1=Survival, 2=Food Production, 3=Trade & Expansion
+    int step = 0;
+    bool completed = false;
+    std::string scenario_title;
+    std::string step_goal;
 };
 
 enum class NaturalKind : uint8_t {
@@ -403,7 +447,20 @@ public:
     float rain_intensity() const { return rain_intensity_; }
     int climate_mode() const { return climate_mode_; }
     float temperature_c() const;
+    float temperature_f() const { return temperature_c() * 1.8f + 32.0f; }
+    float climate_snow_severity() const;
     math::Vec3 sun_direction() const;
+
+    // Phase 6: TownHall 5-Tab History (1-100 yrs), Yearly Produced vs Used, 36 Achievements & 4 Tutorials
+    const std::vector<HistorySample>& history() const { return history_; }
+    const YearlyFlow& current_year_flow() const { return cur_flow_; }
+    const YearlyFlow& prev_year_flow() const { return prev_flow_; }
+    int load_achievements(const io::VirtualFS& vfs);
+    const std::vector<AchievementEntry>& achievements() const { return achievements_; }
+    int unlocked_achievement_count() const;
+    void start_tutorial(int scenario_id);
+    void stop_tutorial() { tutorial_.active = false; }
+    const TutorialState& tutorial() const { return tutorial_; }
 
     // Accessors
     const Terrain& terrain() const { return terrain_; }
@@ -461,6 +518,9 @@ private:
     void update_buildings_and_economy(float dt);
     void update_education_and_health(float dt);
     void update_trader_and_disasters(float dt);
+    void update_achievements();
+    void update_tutorial();
+    void record_history_sample();
     void spawn_pasture_livestock(const Building& b, int count);
     void assign_task(Citizen& c);
 
@@ -487,6 +547,17 @@ private:
     std::array<bool, 3> unlocked_livestock_{true, true, false};
     int trade_order_ = 0; // 0=None, 1=Food, 2=Stone, 3=Iron, 4=Tools, 5=Coats, 6=Herbs, 7=Seeds, 8=Livestock
     bool auto_purchase_ = false;
+
+    std::vector<HistorySample> history_;
+    YearlyFlow cur_flow_{};
+    YearlyFlow prev_flow_{};
+    std::vector<AchievementEntry> achievements_;
+    TutorialState tutorial_{};
+    int trades_completed_ = 0;
+    int fires_extinguished_ = 0;
+    int roads_built_ = 0;
+    int bridges_built_ = 0;
+    int tunnels_built_ = 0;
     int pending_nomads_ = 0;
     float rain_intensity_ = 0.0f;
     float weather_timer_ = 0.0f;
