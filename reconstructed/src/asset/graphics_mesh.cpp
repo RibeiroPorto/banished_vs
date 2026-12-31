@@ -268,4 +268,32 @@ void GraphicsMesh::compute_skin_matrices(const std::vector<BoneTransform>& anim_
     }
 }
 
+void GraphicsMesh::compute_bone_worlds(const std::vector<BoneTransform>& anim_pose,
+                                       std::vector<math::Mat4>& out_bone_worlds) const {
+    const size_t n = nodes_.size();
+    out_bone_worlds.assign(n, math::Mat4::identity());
+    for (size_t i = 0; i < n; ++i) {
+        const auto& nd = nodes_[i];
+        const math::Mat4 anim_local = (i < anim_pose.size())
+            ? math::Mat4::from_quat_translation(anim_pose[i].q, anim_pose[i].pos)
+            : math::Mat4::from_quat_translation(nd.q1, nd.t1);
+        if (nd.parent >= 0 && static_cast<size_t>(nd.parent) < i) {
+            out_bone_worlds[i] = math::Mat4::multiply(anim_local, out_bone_worlds[static_cast<size_t>(nd.parent)]);
+        } else {
+            out_bone_worlds[i] = anim_local;
+        }
+    }
+}
+
+int32_t GraphicsMesh::find_node_index(const std::string& substr) const {
+    std::string needle = substr;
+    for (char& c : needle) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        std::string hay = nodes_[i].name;
+        for (char& c : hay) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (hay.find(needle) != std::string::npos) return static_cast<int32_t>(i);
+    }
+    return -1;
+}
+
 } // namespace bani::asset

@@ -71,6 +71,13 @@ public:
     void compute_skin_matrices(const std::vector<BoneTransform>& anim_pose,
                                std::vector<math::Mat4>& out_skin_mats) const;
 
+    // Computes animated world-space bone transforms (for attaching 3D tools/barrows to hand bones).
+    void compute_bone_worlds(const std::vector<BoneTransform>& anim_pose,
+                             std::vector<math::Mat4>& out_bone_worlds) const;
+
+    // Finds a bone node index whose name contains `substr` (case-insensitive), or -1 if not found.
+    int32_t find_node_index(const std::string& substr) const;
+
 private:
     std::string source_fbx_;
     math::Vec3 aabb_min_;

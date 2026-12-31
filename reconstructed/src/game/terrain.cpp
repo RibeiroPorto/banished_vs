@@ -197,7 +197,8 @@ bool Terrain::is_walkable(int tx, int ty) const {
     if (!in_bounds(tx, ty)) return false;
     const TileState s = tile(tx, ty);
     return s == TileState::Free || s == TileState::Road ||
-           s == TileState::StoneRoad || s == TileState::Bridge;
+           s == TileState::StoneRoad || s == TileState::Bridge ||
+           s == TileState::Tunnel;
 }
 
 bool Terrain::can_place_footprint(int tx, int ty, int fw, int fh) const {
@@ -344,6 +345,8 @@ void Terrain::build_minimap_rgba(std::vector<uint8_t>& out_rgba) const {
                 r = 34; g = 88; b = 132;
             } else if (st == TileState::Bridge) {
                 r = 168; g = 122; b = 68;
+            } else if (st == TileState::Tunnel) {
+                r = 92; g = 88; b = 112;
             } else if (st == TileState::Building) {
                 r = 224; g = 178; b = 76;
             } else if (st == TileState::Road) {

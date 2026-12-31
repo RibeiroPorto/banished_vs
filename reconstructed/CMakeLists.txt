@@ -74,6 +74,9 @@ target_link_libraries(bani_tests8 PRIVATE bani_game_core bani_runtime)
 add_executable(bani_tests9 tests/test_milestone9.cpp)
 target_link_libraries(bani_tests9 PRIVATE bani_game_core bani_runtime)
 
+add_executable(bani_tests10 tests/test_milestone10.cpp)
+target_link_libraries(bani_tests10 PRIVATE bani_game_core bani_runtime)
+
 # Interactive 3D Model Showcase (Milestone 3)
 add_executable(bani_engine src/app/banished_preview.cpp)
 target_link_libraries(bani_engine PRIVATE bani_runtime user32)

@@ -48,7 +48,26 @@ enum class BuildingType : uint8_t {
     StoneRoad = 28,
     WoodBridge = 29,
     StorageCart = 30,
-    Count = 31,
+    Tunnel = 31,
+    Count = 32,
+};
+
+enum class HarvestFilter : uint8_t {
+    All = 0,
+    TreesOnly = 1,
+    StoneOnly = 2,
+    IronOnly = 3,
+    RoadsOnly = 4,
+    Cancel = 5,
+    Priority = 6,
+};
+
+enum class MerchantType : uint8_t {
+    GeneralGoods = 0,
+    Resource = 1,
+    Food = 2,
+    Seed = 3,
+    Livestock = 4,
 };
 
 struct BuildingSpec {
@@ -139,6 +158,7 @@ struct NaturalObject {
     int yield_amount = 4;
     uint8_t variant = 0; // Birch01..04 / Pine01..04
     bool marked_for_harvest = false;
+    bool high_priority = false;
     bool alive = true;
 };
 
@@ -158,8 +178,14 @@ struct Building {
     bool on_fire = false;
     float fire_damage = 0.0f; // 0..100; extinguished by Well/villagers
     bool work_paused = false;
+    bool high_priority = false;
+    bool marked_for_demolish = false;
+    bool infested = false;    // CropDisease infestation on CropField/Orchard/Pasture
     int graves_used = 0;      // Used by Cemetery
     int remaining_yield = 0;  // Finite deposit for IronMine (400) / Quarry (300); -1 = unlimited
+    int local_food = 0;       // Local building storage (Houses, Market, Barns)
+    int local_fuel = 0;       // Local firewood/coal storage (Houses, Market)
+    int local_goods = 0;      // Local trade/market stock (TradingPost, Market)
 };
 
 struct TraderBoatState {
@@ -170,6 +196,7 @@ struct TraderBoatState {
     float y = 0.0f;
     float yaw = 0.0f;
     float dock_timer = 0.0f;
+    MerchantType merchant_type = MerchantType::GeneralGoods;
     std::string merchant_name = "River Merchant";
     int stock_food = 180;
     int stock_stone = 40;
@@ -177,6 +204,9 @@ struct TraderBoatState {
     int stock_tools = 15;
     int stock_coats = 15;
     int stock_herbs = 20;
+    uint8_t offered_crop_seed = 2;     // Unlockable crop index (0..7)
+    uint8_t offered_orchard_seed = 1;  // Unlockable orchard index (0..7)
+    uint8_t offered_livestock = 0;     // Unlockable livestock species (0..2)
 };
 
 struct TornadoState {
@@ -236,6 +266,9 @@ struct Citizen {
     bool educated = false;
     bool is_student = false;
     bool is_sick = false;
+    bool is_nomad = false;
+    bool carrying_barrow = false;
+    uint8_t disease_id = 0; // 0..11 authentic Banished diseases (Game\Disease\*)
     float sick_timer = 0.0f;
 
     CitizenJob job = CitizenJob::Laborer;
@@ -302,17 +335,41 @@ public:
     uint32_t place_rect_building(BuildingType type, int tx, int ty, int w, int h, uint8_t variant = 0);
     int place_road_line(int x0, int y0, int x1, int y1, bool stone_road = false);
     int place_bridge_line(int x0, int y0, int x1, int y1);
+    int place_tunnel_line(int x0, int y0, int x1, int y1);
     bool demolish_building(uint32_t building_id);
+    bool mark_building_demolish(uint32_t building_id);
     bool upgrade_building(uint32_t building_id); // Upgrades WoodHouse -> StoneHouse in place
     bool toggle_building_pause(uint32_t building_id);
     bool cycle_building_variant(uint32_t building_id);
     int mark_harvest_area(int cx, int cy, int radius);
     int mark_harvest_rect(int x0, int y0, int x1, int y1);
+    int mark_area_filtered(int x0, int y0, int x1, int y1, HarvestFilter filter);
 
     // Diet, Tool/Coat Tiers & Finite/Unlimited Mines
     int diet_variety_count() const;
     void set_unlimited_mines(bool unlimited) { unlimited_mines_ = unlimited; }
     bool unlimited_mines() const { return unlimited_mines_; }
+
+    // Diseases & Crop/Pasture Infestation (Game\Disease\* & ParticleSystems\CropDisease)
+    static const char* disease_name(uint8_t disease_id);
+    bool trigger_crop_infestation(uint32_t building_id = 0);
+    bool clear_infestation(uint32_t building_id);
+
+    // Citizen Selection (for Floating Citizen Inspector + Follow Camera)
+    uint32_t find_citizen_at(float wx, float wy) const;
+    const Citizen* find_citizen_by_id(uint32_t id) const;
+
+    // Advanced TradingPost (5 Merchant types, Seed/Livestock unlocks, Custom Orders, Auto-Purchase)
+    bool is_crop_unlocked(uint8_t idx) const { return unlocked_crops_[idx % 8]; }
+    bool is_orchard_unlocked(uint8_t idx) const { return unlocked_orchards_[idx % 8]; }
+    bool is_livestock_unlocked(uint8_t idx) const { return unlocked_livestock_[idx % 3]; }
+    int unlocked_crop_count() const;
+    int unlocked_orchard_count() const;
+    bool buy_seed_or_livestock(int kind); // 0=Crop seed, 1=Orchard seed, 2=Livestock
+    int trade_order() const { return trade_order_; }
+    void set_trade_order(int order) { trade_order_ = order; }
+    bool auto_purchase() const { return auto_purchase_; }
+    void set_auto_purchase(bool on) { auto_purchase_ = on; }
 
     // TownHall Nomads, Resource Limits & Event Log
     int pending_nomads() const { return pending_nomads_; }
@@ -425,6 +482,11 @@ private:
     bool disasters_enabled_ = true;
     bool unlimited_mines_ = false;
     int climate_mode_ = 1; // 0=Mild, 1=Fair, 2=Harsh
+    std::array<bool, 8> unlocked_crops_{true, true, true, false, false, false, false, false};
+    std::array<bool, 8> unlocked_orchards_{true, true, false, false, false, false, false, false};
+    std::array<bool, 3> unlocked_livestock_{true, true, false};
+    int trade_order_ = 0; // 0=None, 1=Food, 2=Stone, 3=Iron, 4=Tools, 5=Coats, 6=Herbs, 7=Seeds, 8=Livestock
+    bool auto_purchase_ = false;
     int pending_nomads_ = 0;
     float rain_intensity_ = 0.0f;
     float weather_timer_ = 0.0f;

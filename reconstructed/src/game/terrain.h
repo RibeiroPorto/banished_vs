@@ -19,6 +19,7 @@ enum class TileState : uint8_t {
     Road = 7,
     StoneRoad = 8,
     Bridge = 9,
+    Tunnel = 10,
 };
 
 enum class TerrainStyle : uint8_t {

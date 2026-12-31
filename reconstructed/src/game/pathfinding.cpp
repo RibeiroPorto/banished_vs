@@ -106,6 +106,8 @@ bool Pathfinder::find_path(const Terrain& terrain,
                 step_cost *= 0.72f; // Dirt roads give speed bonus
             } else if (ntile == TileState::Bridge) {
                 step_cost *= 0.80f; // Wooden bridges cross rivers smoothly
+            } else if (ntile == TileState::Tunnel) {
+                step_cost *= 0.78f; // Mountain tunnels pass straight through steep rock!
             }
 
             const float tentative_g = g_score[static_cast<size_t>(cur.idx)] + step_cost;

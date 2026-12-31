@@ -10,7 +10,7 @@ namespace bani::game {
 
 namespace {
 constexpr uint32_t SAVE_MAGIC = 0x56415342u; // "BSAV"
-constexpr uint32_t SAVE_VERSION = 7u;
+constexpr uint32_t SAVE_VERSION = 8u;
 
 const BuildingSpec DEFAULT_SPECS[static_cast<size_t>(BuildingType::Count)] = {
     {BuildingType::WoodHouse, "Wood House", "WoodHouse",
@@ -150,6 +150,11 @@ const BuildingSpec DEFAULT_SPECS[static_cast<size_t>(BuildingType::Count)] = {
      "Models\\Buildings\\StorageCart\\StorageCartMesh_resource.crs",
      "Models\\Buildings\\StorageCart\\StorageCartMesh_resource.crs",
      3, 2, 0, 0, 0, 1.0f, 0, 0},
+    {BuildingType::Tunnel, "Mountain Tunnel", "",
+     "Models\\Bridges\\Tunnel\\TunnelMesh_resource.crs",
+     "Models\\Bridges\\Tunnel\\TunnelBuild01Mesh_resource.crs",
+     "Models\\Bridges\\Tunnel\\TunnelBuild02Mesh_resource.crs",
+     1, 1, 0, 4, 0, 3.0f, 0, 0},
 };
 
 const char* MALE_NAMES[] = {"Alden", "Bram", "Cedric", "Ewan", "Gareth", "Hugh", "Owen", "Rowan"};
@@ -375,6 +380,21 @@ void VillageSimulation::new_world_ex(const NewGameSettings& cfg) {
         resources_.iron_tools = 15; resources_.steel_tools = 0; resources_.tools = 15;
         resources_.leather_coats = 15; resources_.wool_coats = 0; resources_.warm_coats = 0; resources_.coats = 15;
     }
+    if (cfg.difficulty == 0) { // Easy: all seeds & livestock unlocked!
+        unlocked_crops_.fill(true);
+        unlocked_orchards_.fill(true);
+        unlocked_livestock_.fill(true);
+    } else if (cfg.difficulty == 2) { // Hard: only 1 crop, 1 orchard, 1 livestock unlocked!
+        unlocked_crops_ = {true, false, false, false, false, false, false, false};
+        unlocked_orchards_ = {true, false, false, false, false, false, false, false};
+        unlocked_livestock_ = {true, false, false};
+    } else { // Medium: starter subset unlocked; expand via Seed & Livestock Merchants!
+        unlocked_crops_ = {true, true, true, false, false, false, false, false};
+        unlocked_orchards_ = {true, true, false, false, false, false, false, false};
+        unlocked_livestock_ = {true, true, false};
+    }
+    trade_order_ = 0;
+    auto_purchase_ = false;
     buildings_.clear();
     naturals_.clear();
     citizens_.clear();
@@ -728,6 +748,240 @@ int VillageSimulation::place_bridge_line(int x0, int y0, int x1, int y1) {
     return placed;
 }
 
+int VillageSimulation::place_tunnel_line(int x0, int y0, int x1, int y1) {
+    int placed = 0;
+    const bool horiz = std::abs(x1 - x0) >= std::abs(y1 - y0);
+    const int rot = horiz ? 0 : 1;
+    std::vector<GridPos> pts;
+    if (horiz) {
+        const int sx = (x1 >= x0) ? 1 : -1;
+        for (int x = x0; x != x1 + sx; x += sx) pts.push_back({x, y0});
+    } else {
+        const int sy = (y1 >= y0) ? 1 : -1;
+        for (int y = y0; y != y1 + sy; y += sy) pts.push_back({x0, y});
+    }
+    if (pts.size() < 2) return 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        const int tx = pts[i].x;
+        const int ty = pts[i].y;
+        if (!terrain_.in_bounds(tx, ty)) continue;
+        const TileState ts = terrain_.tile(tx, ty);
+        if (ts == TileState::Water || ts == TileState::Building) continue;
+        if (resources_.stone < 4) break;
+        resources_.stone -= 4;
+        terrain_.set_tile(tx, ty, TileState::Tunnel);
+        ++placed;
+        // Place Tunnel entrance/exit portal meshes at start and end!
+        if (i == 0 || i + 1 == pts.size()) {
+            Building b;
+            b.id = next_id_++;
+            b.type = BuildingType::Tunnel;
+            b.tx = tx;
+            b.ty = ty;
+            b.rotation = (i == 0) ? rot : ((rot + 2) & 3);
+            b.width = 1;
+            b.height = 1;
+            b.build_progress = spec(BuildingType::Tunnel).work_required;
+            b.complete = true;
+            buildings_.push_back(b);
+        }
+    }
+    if (placed > 0) push_event("Tunel escavado na montanha (" + std::to_string(placed) + " blocos)!");
+    return placed;
+}
+
+bool VillageSimulation::mark_building_demolish(uint32_t building_id) {
+    for (auto& b : buildings_) {
+        if (b.id == building_id) {
+            b.marked_for_demolish = !b.marked_for_demolish;
+            push_event(std::string(b.marked_for_demolish ? "Marcado para demolicao: " : "Demolicao cancelada: ") +
+                       spec(b.type).name + ".");
+            return true;
+        }
+    }
+    return false;
+}
+
+int VillageSimulation::mark_area_filtered(int x0, int y0, int x1, int y1, HarvestFilter filter) {
+    const int min_x = std::min(x0, x1);
+    const int max_x = std::max(x0, x1);
+    const int min_y = std::min(y0, y1);
+    const int max_y = std::max(y0, y1);
+    int affected = 0;
+
+    if (filter == HarvestFilter::RoadsOnly) {
+        for (int y = min_y; y <= max_y; ++y) {
+            for (int x = min_x; x <= max_x; ++x) {
+                const TileState ts = terrain_.tile(x, y);
+                if (ts == TileState::Road || ts == TileState::StoneRoad) {
+                    terrain_.set_tile(x, y, TileState::Free);
+                    ++affected;
+                }
+            }
+        }
+        return affected;
+    }
+
+    if (filter == HarvestFilter::Priority) {
+        for (auto& b : buildings_) {
+            if (b.tx >= min_x && b.tx <= max_x && b.ty >= min_y && b.ty <= max_y) {
+                b.high_priority = true;
+                ++affected;
+            }
+        }
+        for (auto& n : naturals_) {
+            if (n.alive && n.marked_for_harvest && n.tx >= min_x && n.tx <= max_x && n.ty >= min_y && n.ty <= max_y) {
+                n.high_priority = true;
+                ++affected;
+            }
+        }
+        if (affected > 0) push_event("Prioridade elevada em " + std::to_string(affected) + " alvos.");
+        return affected;
+    }
+
+    if (filter == HarvestFilter::Cancel) {
+        for (auto& n : naturals_) {
+            if (n.alive && n.marked_for_harvest && n.tx >= min_x && n.tx <= max_x && n.ty >= min_y && n.ty <= max_y) {
+                n.marked_for_harvest = false;
+                n.high_priority = false;
+                ++affected;
+            }
+        }
+        for (auto& b : buildings_) {
+            if (b.marked_for_demolish && b.tx >= min_x && b.tx <= max_x && b.ty >= min_y && b.ty <= max_y) {
+                b.marked_for_demolish = false;
+                ++affected;
+            }
+        }
+        return affected;
+    }
+
+    for (auto& n : naturals_) {
+        if (!n.alive || n.tx < min_x || n.tx > max_x || n.ty < min_y || n.ty > max_y) continue;
+        const bool is_tree = (n.kind == NaturalKind::OakTree || n.kind == NaturalKind::AppleTree ||
+                              n.kind == NaturalKind::BirchTree || n.kind == NaturalKind::PineTree);
+        bool match = (filter == HarvestFilter::All);
+        if (filter == HarvestFilter::TreesOnly && is_tree) match = true;
+        if (filter == HarvestFilter::StoneOnly && n.kind == NaturalKind::StoneRock) match = true;
+        if (filter == HarvestFilter::IronOnly && n.kind == NaturalKind::IronOre) match = true;
+        if (match && !n.marked_for_harvest) {
+            n.marked_for_harvest = true;
+            ++affected;
+        }
+    }
+    return affected;
+}
+
+const char* VillageSimulation::disease_name(uint8_t disease_id) {
+    static const char* NAMES[12] = {
+        "Cholera", "Diptheria", "Dysentery", "Influenza", "Measles", "Mumps",
+        "Plague", "Scarlet Fever", "Smallpox", "Tuberculosis", "Typhus", "Yellow Fever"
+    };
+    return NAMES[disease_id % 12];
+}
+
+bool VillageSimulation::trigger_crop_infestation(uint32_t building_id) {
+    for (auto& b : buildings_) {
+        if (!b.complete || b.infested) continue;
+        if (b.type != BuildingType::CropField && b.type != BuildingType::Orchard && b.type != BuildingType::Pasture) continue;
+        if (building_id != 0 && b.id != building_id) continue;
+        b.infested = true;
+        push_event(std::string("Praga detectada em ") + spec(b.type).name + " #" + std::to_string(b.id) + "!");
+        return true;
+    }
+    return false;
+}
+
+bool VillageSimulation::clear_infestation(uint32_t building_id) {
+    for (auto& b : buildings_) {
+        if (b.id == building_id && b.infested) {
+            b.infested = false;
+            b.crop_growth = 0.0f;
+            push_event(std::string("Praga limpa em ") + spec(b.type).name + " #" + std::to_string(b.id) + ".");
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t VillageSimulation::find_citizen_at(float wx, float wy) const {
+    float best_d2 = 1.96f; // 1.4 tile radius
+    uint32_t best_id = 0;
+    for (const auto& c : citizens_) {
+        const float dx = c.pos.x - wx;
+        const float dy = c.pos.y - wy;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 <= best_d2) {
+            best_d2 = d2;
+            best_id = c.id;
+        }
+    }
+    return best_id;
+}
+
+const Citizen* VillageSimulation::find_citizen_by_id(uint32_t id) const {
+    for (const auto& c : citizens_) {
+        if (c.id == id) return &c;
+    }
+    return nullptr;
+}
+
+int VillageSimulation::unlocked_crop_count() const {
+    int n = 0;
+    for (bool v : unlocked_crops_) if (v) ++n;
+    return n;
+}
+
+int VillageSimulation::unlocked_orchard_count() const {
+    int n = 0;
+    for (bool v : unlocked_orchards_) if (v) ++n;
+    return n;
+}
+
+bool VillageSimulation::buy_seed_or_livestock(int kind) {
+    if (!trader_boat_.active || !trader_boat_.docked) return false;
+    const int cost_fw = (kind == 2) ? 20 : 15; // Firewood barter cost
+    if (resources_.firewood < cost_fw) return false;
+    if (kind == 0) {
+        for (uint8_t i = 0; i < 8; ++i) {
+            const uint8_t idx = static_cast<uint8_t>((trader_boat_.offered_crop_seed + i) % 8);
+            if (!unlocked_crops_[idx]) {
+                resources_.firewood -= cost_fw;
+                unlocked_crops_[idx] = true;
+                push_event(std::string("Semente desbloqueada no comercio: ") + crop_name(idx) + "!");
+                return true;
+            }
+        }
+        return false;
+    }
+    if (kind == 1) {
+        for (uint8_t i = 0; i < 8; ++i) {
+            const uint8_t idx = static_cast<uint8_t>((trader_boat_.offered_orchard_seed + i) % 8);
+            if (!unlocked_orchards_[idx]) {
+                resources_.firewood -= cost_fw;
+                unlocked_orchards_[idx] = true;
+                push_event(std::string("Muda de pomar desbloqueada: ") + orchard_name(idx) + "!");
+                return true;
+            }
+        }
+        return false;
+    }
+    if (kind == 2) {
+        static const char* LNAMES[3] = {"Cattle", "Sheep", "Chickens"};
+        for (uint8_t i = 0; i < 3; ++i) {
+            const uint8_t idx = static_cast<uint8_t>((trader_boat_.offered_livestock + i) % 3);
+            if (!unlocked_livestock_[idx]) {
+                resources_.firewood -= cost_fw;
+                unlocked_livestock_[idx] = true;
+                push_event(std::string("Rebanho desbloqueado: ") + LNAMES[idx] + "!");
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
 bool VillageSimulation::demolish_building(uint32_t building_id) {
     for (size_t i = 0; i < buildings_.size(); ++i) {
         if (buildings_[i].id != building_id) continue;
@@ -815,6 +1069,7 @@ int VillageSimulation::accept_nomads() {
         c.name = c.is_female ? FEMALE_NAMES[c.id % 8] : MALE_NAMES[c.id % 8];
         c.age = 16.0f + rand01() * 18.0f;
         c.job = CitizenJob::Laborer;
+        c.is_nomad = true;
         const float wx = cx - 3.0f + rand01() * 6.0f;
         const float wy = cy - 3.0f + rand01() * 6.0f;
         c.pos = {wx, wy, terrain_.height_at_world(wx, wy)};
@@ -1040,8 +1295,10 @@ bool VillageSimulation::trigger_disease_outbreak() {
     for (auto& c : citizens_) {
         if (!c.is_sick) {
             c.is_sick = true;
+            c.disease_id = static_cast<uint8_t>(next_rand() % 12);
             c.sick_timer = 18.0f;
             c.health = std::max(0.35f, c.health - 0.25f);
+            push_event(c.name + " contraiu " + disease_name(c.disease_id) + "!");
             return true;
         }
     }
@@ -1299,8 +1556,22 @@ bool VillageSimulation::summon_trader_boat() {
     trader_boat_.y = cy - 16.0f + std::sin(3.0f * 0.085f + 0.6f) * 5.5f;
     trader_boat_.yaw = 0.0f;
     trader_boat_.dock_timer = 45.0f;
-    static const char* MERCHANTS[] = {"General Goods Boat", "Resource Merchant", "Food & Seed Trader"};
-    trader_boat_.merchant_name = MERCHANTS[next_rand() % 3];
+    // 5 Specialized Banished Merchant Profiles (respecting Custom Orders!)
+    static const char* MERCHANTS[5] = {
+        "General Goods Merchant", "Resource Merchant", "Food Merchant", "Seed Merchant", "Livestock Merchant"
+    };
+    int mtype = static_cast<int>(next_rand() % 5);
+    if (trade_order_ == 7) mtype = 3;      // Seed order summons Seed Merchant
+    else if (trade_order_ == 8) mtype = 4; // Livestock order summons Livestock Merchant
+    else if (trade_order_ == 1) mtype = 2; // Food order
+    else if (trade_order_ == 2 || trade_order_ == 3) mtype = 1; // Resource order
+    trader_boat_.merchant_type = static_cast<MerchantType>(mtype);
+    trader_boat_.merchant_name = MERCHANTS[mtype];
+    trader_boat_.offered_crop_seed = static_cast<uint8_t>(next_rand() % 8);
+    trader_boat_.offered_orchard_seed = static_cast<uint8_t>(next_rand() % 8);
+    trader_boat_.offered_livestock = static_cast<uint8_t>(next_rand() % 3);
+    if (trader_boat_.merchant_type == MerchantType::Food) trader_boat_.stock_food = 320;
+    else if (trader_boat_.merchant_type == MerchantType::Resource) { trader_boat_.stock_stone = 80; trader_boat_.stock_iron = 60; }
     return true;
 }
 
@@ -1402,6 +1673,19 @@ void VillageSimulation::update_trader_and_disasters(float dt) {
             if (trader_boat_.x >= dock_x) {
                 trader_boat_.x = dock_x;
                 trader_boat_.docked = true;
+                push_event(trader_boat_.merchant_name + " atracou no Trading Post!");
+                if (auto_purchase_ && trade_order_ > 0) {
+                    bool ok = false;
+                    if (trade_order_ == 1) ok = execute_trade(0, 10, 40, 0, 0, 0, 0, 0);
+                    else if (trade_order_ == 2) ok = execute_trade(0, 10, 0, 5, 0, 0, 0, 0);
+                    else if (trade_order_ == 3) ok = execute_trade(0, 10, 0, 0, 8, 0, 0, 0);
+                    else if (trade_order_ == 4) ok = execute_trade(0, 10, 0, 0, 0, 5, 0, 0);
+                    else if (trade_order_ == 5) ok = execute_trade(0, 10, 0, 0, 0, 0, 2, 0);
+                    else if (trade_order_ == 6) ok = execute_trade(0, 10, 0, 0, 0, 0, 0, 10);
+                    else if (trade_order_ == 7) ok = buy_seed_or_livestock(0) || buy_seed_or_livestock(1);
+                    else if (trade_order_ == 8) ok = buy_seed_or_livestock(2);
+                    if (ok) push_event("Auto-Compra executada no Trading Post!");
+                }
             }
         } else if (trader_boat_.docked) {
             trader_boat_.dock_timer -= dt;
@@ -1530,6 +1814,10 @@ void VillageSimulation::update_buildings_and_economy(float dt) {
 
         // Seasonal CropField (8 crops) & Orchard (8 fruit trees) growth scaled by resized area!
         if (b.type == BuildingType::CropField || b.type == BuildingType::Orchard) {
+            if (b.infested) {
+                b.crop_growth = std::max(0.0f, b.crop_growth - dt * 0.02f);
+                continue;
+            }
             if (is_winter()) {
                 if (b.type == BuildingType::CropField) b.crop_growth = 0.0f;
             } else if (n_farmers > 0) {
@@ -1656,12 +1944,39 @@ void VillageSimulation::update_buildings_and_economy(float dt) {
                 break;
             case BuildingType::Market:
                 if (n_vendors > 0) {
-                    // Market Vendors distribute balanced food & warmth evenly across nearby homes
+                    // Market Vendors stock local Market inventory & supply nearby homes (radius 18)
+                    b.local_food = std::min(400, std::min(resources_.food / 2, b.local_food + 25 * n_vendors));
+                    b.local_fuel = std::min(120, std::min(resources_.firewood / 2, b.local_fuel + 8 * n_vendors));
+                    b.local_goods = std::min(80, resources_.tools + resources_.coats);
+                    for (auto& hb : buildings_) {
+                        if (!hb.complete) continue;
+                        if (hb.type != BuildingType::WoodHouse && hb.type != BuildingType::StoneHouse && hb.type != BuildingType::Hostel) continue;
+                        const int dx = hb.tx - b.tx;
+                        const int dy = hb.ty - b.ty;
+                        if (dx * dx + dy * dy <= 18 * 18) {
+                            hb.local_food = std::min(80, hb.local_food + 12);
+                            hb.local_fuel = std::min(30, hb.local_fuel + 4);
+                        }
+                    }
                     for (auto& c : citizens_) {
                         c.happiness = std::min(1.0f, c.happiness + 0.015f);
                         c.health = std::min(1.0f, c.health + 0.010f);
                     }
                 }
+                break;
+            case BuildingType::TradingPost: {
+                const int n_traders = profession_count(CitizenJob::Trader);
+                if (n_traders > 0) {
+                    b.local_goods = std::min(200, std::min(resources_.firewood + resources_.logs, b.local_goods + 15 * n_traders));
+                }
+                break;
+            }
+            case BuildingType::WoodHouse:
+            case BuildingType::StoneHouse:
+            case BuildingType::Hostel:
+                // Restock house local pantry from global/barn storage
+                b.local_food = std::min(60, std::min(resources_.food, b.local_food + 6));
+                b.local_fuel = std::min(24, std::min(resources_.firewood, b.local_fuel + 2));
                 break;
             case BuildingType::Chapel:
                 for (auto& c : citizens_) {
@@ -1697,8 +2012,12 @@ void VillageSimulation::assign_task(Citizen& c) {
         return found;
     };
 
-    for (const auto& b : buildings_) {
-        if (!b.complete && !b.work_paused) {
+    // Pass 0 (Priority first) then Pass 1 (Normal): check incomplete builds AND worker-driven demolitions!
+    for (int prio_pass = 0; prio_pass < 2; ++prio_pass) {
+        for (const auto& b : buildings_) {
+            const bool need_work = (!b.complete && !b.work_paused) || b.marked_for_demolish;
+            if (!need_work) continue;
+            if ((prio_pass == 0) != b.high_priority) continue;
             const int fw = building_width(b);
             const int fh = building_height(b);
             GridPos goal{};
@@ -1707,6 +2026,7 @@ void VillageSimulation::assign_task(Citizen& c) {
                 c.task = CitizenTask::WalkingToBuild;
                 c.target_id = b.id;
                 c.path_index = 0;
+                c.carrying_barrow = (c.job == CitizenJob::Laborer || c.job == CitizenJob::Vendor || c.job == CitizenJob::Trader);
                 return;
             }
         }
@@ -1714,14 +2034,16 @@ void VillageSimulation::assign_task(Citizen& c) {
 
     float best_d2 = 1e9f;
     const NaturalObject* best_nat = nullptr;
+    bool best_prio = false;
     for (const auto& n : naturals_) {
         if (!n.alive || !n.marked_for_harvest) continue;
         const float dx = static_cast<float>(n.tx) - c.pos.x;
         const float dy = static_cast<float>(n.ty) - c.pos.y;
         const float d2 = dx * dx + dy * dy;
-        if (d2 < best_d2) {
+        if ((!best_nat) || (n.high_priority && !best_prio) || (n.high_priority == best_prio && d2 < best_d2)) {
             best_d2 = d2;
             best_nat = &n;
+            best_prio = n.high_priority;
         }
     }
     if (best_nat) {
@@ -1729,6 +2051,7 @@ void VillageSimulation::assign_task(Citizen& c) {
             c.task = CitizenTask::WalkingToHarvest;
             c.target_id = best_nat->id;
             c.path_index = 0;
+            c.carrying_barrow = false;
             return;
         }
     }
@@ -1795,9 +2118,19 @@ void VillageSimulation::update_citizen(Citizen& c, float dt) {
             for (auto& b : buildings_) {
                 if (b.id == c.target_id) { target = &b; break; }
             }
-            if (!target || target->complete) {
+            if (!target || (target->complete && !target->marked_for_demolish)) {
                 c.task = CitizenTask::Idle;
                 c.action_timer = 0.4f;
+                break;
+            }
+            if (target->marked_for_demolish) {
+                target->build_progress -= dt * 2.4f;
+                if (target->build_progress <= 0.0f) {
+                    const uint32_t did = target->id;
+                    demolish_building(did);
+                    c.task = CitizenTask::Idle;
+                    c.action_timer = 0.5f;
+                }
                 break;
             }
             const auto& sp = spec(target->type);
@@ -1805,6 +2138,7 @@ void VillageSimulation::update_citizen(Citizen& c, float dt) {
             if (target->build_progress >= sp.work_required) {
                 target->build_progress = sp.work_required;
                 target->complete = true;
+                target->high_priority = false;
                 push_event(std::string("Obra concluida: ") + sp.name + "!");
                 c.task = CitizenTask::Idle;
                 c.action_timer = 0.5f;
@@ -1969,6 +2303,19 @@ void VillageSimulation::serialize_state(std::vector<uint8_t>& out) const {
     const uint32_t srcnt = static_cast<uint32_t>(sroads.size());
     push_pod(srcnt);
     for (const auto& rp : sroads) push_pod(rp);
+
+    // Save Tunnel tiles (v8+)
+    std::vector<GridPos> tunnels;
+    for (int y = 0; y < terrain_.height(); ++y) {
+        for (int x = 0; x < terrain_.width(); ++x) {
+            if (terrain_.tile(x, y) == TileState::Tunnel) {
+                tunnels.push_back({x, y});
+            }
+        }
+    }
+    const uint32_t tcnt = static_cast<uint32_t>(tunnels.size());
+    push_pod(tcnt);
+    for (const auto& tp : tunnels) push_pod(tp);
 }
 
 bool VillageSimulation::deserialize_state(const std::vector<uint8_t>& in) {
@@ -2057,6 +2404,17 @@ bool VillageSimulation::deserialize_state(const std::vector<uint8_t>& in) {
                 GridPos rp{};
                 if (!read_pod(rp)) break;
                 terrain_.set_tile(rp.x, rp.y, TileState::StoneRoad);
+            }
+        }
+    }
+
+    if (ver >= 8u && pos + sizeof(uint32_t) <= in.size()) {
+        uint32_t tcnt = 0;
+        if (read_pod(tcnt)) {
+            for (uint32_t i = 0; i < tcnt; ++i) {
+                GridPos tp{};
+                if (!read_pod(tp)) break;
+                terrain_.set_tile(tp.x, tp.y, TileState::Tunnel);
             }
         }
     }
@@ -2185,7 +2543,17 @@ bool VillageSimulation::load_banished_sav(const std::filesystem::path& path,
     year_ = 1;
     month_index_ = std::clamp(orig.month_index, 0, 11);
     month_timer_ = 0.0f;
-    resources_ = {120, 60, 40, 120, 900, 35, 35};
+    resources_ = {};
+    resources_.logs = 120; resources_.stone = 60; resources_.iron = 40;
+    resources_.firewood = 120; resources_.food = 900;
+    resources_.food_protein = 225; resources_.food_grain = 225; resources_.food_vegetable = 225; resources_.food_fruit = 225;
+    resources_.tools = 35; resources_.iron_tools = 35;
+    resources_.coats = 35; resources_.leather_coats = 20; resources_.wool_coats = 15;
+    unlocked_crops_.fill(true);
+    unlocked_orchards_.fill(true);
+    unlocked_livestock_.fill(true);
+    trade_order_ = 0;
+    auto_purchase_ = false;
     buildings_.clear();
     naturals_.clear();
     citizens_.clear();
